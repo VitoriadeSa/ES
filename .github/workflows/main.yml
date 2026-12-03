@@ -1,8 +1,10 @@
-name: Deploy para GitHub Pages
+name: CI e Deploy
 
 on:
   push:
-    branches: [ "main" ] 
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
 
 permissions:
   contents: read
@@ -10,7 +12,37 @@ permissions:
   id-token: write
 
 jobs:
+  verificar:
+    name: Verificar código e testes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descarregar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Verificar sintaxe do front-end
+        run: node --check script.js
+
+      - name: Instalar dependências do servidor
+        working-directory: server
+        run: npm install --no-audit --no-fund
+
+      - name: Verificar sintaxe do servidor
+        working-directory: server
+        run: npm run check
+
+      - name: Correr testes do servidor
+        working-directory: server
+        run: npm test
+
   deploy:
+    name: Publicar front-end no GitHub Pages
+    needs: verificar
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -18,12 +50,20 @@ jobs:
     steps:
       - name: Descarregar código
         uses: actions/checkout@v4
+
+      - name: Preparar ficheiros do site (só o front-end)
+        run: |
+          mkdir _site
+          cp index.html script.js style.css config.js _site/
+
       - name: Configurar Pages
         uses: actions/configure-pages@v4
+
       - name: Enviar ficheiros
         uses: actions/upload-pages-artifact@v3
         with:
-          path: '.'
+          path: '_site'
+
       - name: Publicar site
         id: deployment
         uses: actions/deploy-pages@v4
