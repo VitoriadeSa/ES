@@ -1,0 +1,12 @@
+{
+  "name": "nexuseng",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "postinstall": "npm --prefix server install",
+    "start": "npm --prefix server start",
+    "dev": "npm --prefix server run dev",
+    "test": "npm --prefix server test",
+    "check": "node --check script.js && npm --prefix server run check"
+  }
+}
