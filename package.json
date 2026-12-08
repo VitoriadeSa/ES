@@ -7,7 +7,7 @@
     "start": "npm --prefix server start",
     "dev": "npm --prefix server run dev",
     "test": "npm --prefix server test",
-    "check": "node --check script.js && npm --prefix server run check"
+    "check": "node --check script.js && npm --prefix server run check",
     "test:auth": "playwright test tests/auth.spec.js"
   },
   "devDependencies": {
