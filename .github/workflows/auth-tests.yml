@@ -1,0 +1,35 @@
+name: Testes de Autenticação (C1)
+
+on:
+  push:
+    branches: [ "main", "develop" ]
+  pull_request:
+    branches: [ "main", "develop" ]
+  workflow_dispatch:
+
+jobs:
+  test-auth:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Instalar dependências
+        run: npm install
+
+      - name: Instalar navegador Chromium para Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Iniciar servidor estático do protótipo e rodar testes
+        run: |
+          npx serve . -p 3000 &
+          SERVER_PID=$!
+          npx wait-on http://localhost:3000
+          APP_URL=http://localhost:3000 npx playwright test tests/auth.spec.js
+          kill $SERVER_PID || true
