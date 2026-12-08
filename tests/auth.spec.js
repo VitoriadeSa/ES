@@ -7,9 +7,18 @@ const mockUser = {
   role: 'Engenheiro'
 };
 
+async function mockPedidosVazio(page) {
+  await page.route('**/api/pedidos', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([])
+    });
+  });
+}
+
 test.describe('C1 - Registo, Autenticação e Conta (NexusEng)', () => {
   test.beforeEach(async ({ page }) => {
-    // Garante estado limpo de sessão antes de cada teste
     await page.addInitScript(() => {
       localStorage.removeItem('nexuseng_token');
     });
@@ -41,14 +50,7 @@ test.describe('C1 - Registo, Autenticação e Conta (NexusEng)', () => {
         })
       });
     });
-
-    await page.route('**/api/pedidos', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify([])
-      });
-    });
+    await mockPedidosVazio(page);
 
     await page.goto(`${BASE_URL}/`);
     await page.fill('#login-email', mockUser.email);
@@ -58,8 +60,13 @@ test.describe('C1 - Registo, Autenticação e Conta (NexusEng)', () => {
     await expect(page.locator('#auth-flow')).toBeHidden();
     await expect(page.locator('#app-flow')).toBeVisible();
     await expect(page.locator('#user-display-email')).toHaveText(mockUser.email);
-    await expect(page.locator('#settings-email-display')).toHaveText(mockUser.email);
     await expect(page.locator('#user-display-role')).toHaveText(mockUser.role);
+    await expect(page.locator('#header-role-badge')).toHaveText(mockUser.role);
+
+    // Navegar para Configuração da Conta e validar e-mail exibido
+    await page.click('#nav-settings');
+    await expect(page.locator('#page-settings')).toBeVisible();
+    await expect(page.locator('#settings-email-display')).toHaveText(mockUser.email);
   });
 
   test('TI-03: Login com credenciais inválidas exibe erro e mantém ecrã de login', async ({ page }) => {
@@ -81,6 +88,20 @@ test.describe('C1 - Registo, Autenticação e Conta (NexusEng)', () => {
     await expect(page.locator('#app-flow')).toBeHidden();
   });
 
+  test('Falha de rede no login exibe mensagem de erro sem quebrar a interface', async ({ page }) => {
+    await page.route('**/api/auth/login', async (route) => {
+      await route.abort();
+    });
+
+    await page.goto(`${BASE_URL}/`);
+    await page.fill('#login-email', 'utilizador@nexuseng.pt');
+    await page.fill('#login-password', 'SenhaValida123!');
+    await page.click('#view-login button[type="submit"]');
+
+    await expect(page.locator('#toast-container')).toContainText(/não foi possível contactar o servidor/i);
+    await expect(page.locator('#auth-flow')).toBeVisible();
+  });
+
   test('TI-01: Registo com dados válidos autentica e entra na aplicação', async ({ page }) => {
     const novoEmail = 'novo.membro@nexuseng.pt';
 
@@ -94,14 +115,7 @@ test.describe('C1 - Registo, Autenticação e Conta (NexusEng)', () => {
         })
       });
     });
-
-    await page.route('**/api/pedidos', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify([])
-      });
-    });
+    await mockPedidosVazio(page);
 
     await page.goto(`${BASE_URL}/`);
     await page.getByRole('button', { name: /criar nova conta/i }).click();
@@ -128,10 +142,49 @@ test.describe('C1 - Registo, Autenticação e Conta (NexusEng)', () => {
     await expect(page.locator('#view-register')).toBeVisible();
   });
 
+  test('TI-04: Bloqueio ao submeter login com campos vazios', async ({ page }) => {
+    await page.goto(`${BASE_URL}/`);
+    await page.click('#view-login button[type="submit"]');
+
+    await expect(page.locator('#view-login')).toBeVisible();
+    const emailInvalid = await page.$eval('#login-email', (el) => !el.validity.valid);
+    expect(emailInvalid).toBeTruthy();
+  });
+
   test('TI-06: Sem sessão ativa, área autenticada fica oculta e autenticação permanece visível', async ({ page }) => {
     await page.goto(`${BASE_URL}/`);
 
     await expect(page.locator('#auth-flow')).toBeVisible();
     await expect(page.locator('#app-flow')).toBeHidden();
+  });
+
+  test('Sessão persistida via /api/auth/me e Terminar Sessão limpa token e volta ao login', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('nexuseng_token', 'token-persistido-valido');
+    });
+
+    await page.route('**/api/auth/me', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ user: mockUser })
+      });
+    });
+    await mockPedidosVazio(page);
+
+    await page.goto(`${BASE_URL}/`);
+    await expect(page.locator('#app-flow')).toBeVisible();
+    await expect(page.locator('#user-display-email')).toHaveText(mockUser.email);
+
+    // Abrir Configuração da Conta -> Terminar Sessão -> Confirmar modal
+    await page.click('#nav-settings');
+    await page.getByRole('button', { name: /terminar sessão/i }).click();
+    await expect(page.locator('#generic-modal')).toBeVisible();
+    await page.click('#modal-confirm-btn');
+
+    await expect(page.locator('#app-flow')).toBeHidden();
+    await expect(page.locator('#auth-flow')).toBeVisible();
+    const tokenAposLogout = await page.evaluate(() => localStorage.getItem('nexuseng_token'));
+    expect(tokenAposLogout).toBeNull();
   });
 });
