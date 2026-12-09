@@ -53,14 +53,14 @@ jobs:
 
       - name: Preparar ficheiros do site (só o front-end)
         run: |
-          mkdir _site
+          mkdir -p _site
           cp index.html script.js style.css config.js _site/
 
       - name: Configurar Pages
         uses: actions/configure-pages@v4
 
       - name: Enviar ficheiros
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v4
         with:
           path: '_site'
 
