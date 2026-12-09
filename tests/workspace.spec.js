@@ -172,8 +172,9 @@ test.describe('C2 - Workspaces e Equipas (NexusEng)', () => {
     await expect(page.locator('#teams-workspace-select option')).toHaveText('Sem workspaces');
   });
 
-  test('Criar workspace com sucesso via prompt e API', async ({ page }) => {
+  test('Criar workspace e software com sucesso através do formulário', async ({ page }) => {
     let criada = false;
+    let dadosCriacao;
     await page.addInitScript(() => {
       localStorage.setItem('nexuseng_token', 'fake-jwt-token-c2');
     });
@@ -195,26 +196,44 @@ test.describe('C2 - Workspaces e Equipas (NexusEng)', () => {
         return;
       }
       if (route.request().method() === 'POST') {
+        dadosCriacao = route.request().postDataJSON();
         criada = true;
-        await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ id: 'ws-gamma', nome: 'Gamma' }) });
+        await route.fulfill({
+          status: 201,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            id: 'ws-gamma',
+            nome: 'Gamma',
+            descricao: 'Novo workspace',
+            software: { id: 'sw-gamma', nome: 'NexusEng' }
+          })
+        });
       }
     });
     await page.route('**/api/workspaces/*/equipas', async (route) => {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
     });
 
-    const respostasPrompt = ['Gamma', 'Novo workspace'];
-    page.on('dialog', async (dialog) => {
-      const resposta = respostasPrompt.shift() ?? '';
-      await dialog.accept(resposta);
-    });
-
     await page.goto(`${BASE_URL}/`);
     await page.click('#nav-teams');
     await page.click('#workspace-create-btn');
 
-    await expect(page.locator('#toast-container')).toContainText(/workspace criado com sucesso/i);
+    await expect(page.locator('#workspace-modal')).toBeVisible();
+    await expect(page.locator('#workspace-name')).toBeVisible();
+    await expect(page.locator('#workspace-description')).toBeVisible();
+    await expect(page.locator('#workspace-software-name')).toBeVisible();
+    await page.fill('#workspace-name', 'Gamma');
+    await page.fill('#workspace-description', 'Novo workspace');
+    await page.fill('#workspace-software-name', 'NexusEng');
+    await page.click('#workspace-submit-btn');
+
+    await expect(page.locator('#toast-container')).toContainText(/workspace e software criados com sucesso/i);
     await expect(page.locator('#teams-workspace-select option', { hasText: 'Gamma' })).toHaveCount(1);
+    expect(dadosCriacao).toEqual({
+      nome: 'Gamma',
+      descricao: 'Novo workspace',
+      softwareNome: 'NexusEng'
+    });
   });
 
   test('Nome de workspace duplicado exibe erro devolvido pela API', async ({ page }) => {
@@ -233,16 +252,16 @@ test.describe('C2 - Workspaces e Equipas (NexusEng)', () => {
       }
     });
 
-    const respostasPrompt = ['Alpha', 'Duplicado'];
-    page.on('dialog', async (dialog) => {
-      await dialog.accept(respostasPrompt.shift() ?? '');
-    });
-
     await page.goto(`${BASE_URL}/`);
     await page.click('#nav-teams');
     await page.click('#workspace-create-btn');
+    await page.fill('#workspace-name', 'Alpha');
+    await page.fill('#workspace-description', 'Duplicado');
+    await page.fill('#workspace-software-name', 'Software Alpha');
+    await page.click('#workspace-submit-btn');
 
     await expect(page.locator('#toast-container')).toContainText(/já existe um workspace com esse nome/i);
+    await expect(page.locator('#workspace-modal')).toBeVisible();
   });
 
   test('Criar equipa e adicionar membro como Gestor de Produto', async ({ page }) => {
