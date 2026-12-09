@@ -10,7 +10,21 @@
             requests: [],   // vêm da API (MongoDB)
             workspaces: [],
             teams: [],
-            members: []
+            members: [],
+            backlog: [],
+            backlogOptions: { requests: [], teams: [], sprints: [], releases: [] },
+            backlogHistory: [],
+            backlogHistoryError: '',
+            backlogEditor: null,
+            draggedBacklogId: null,
+            sprints: [],
+            availableSprintFeatures: [],
+            selectedSprintId: '',
+            sprintItems: [],
+            sprintTraceability: [],
+            userStories: [],
+            storyFeatureOptions: [],
+            sprintStorySuggestions: []
         };
 
         // --- LIGAÇÃO À API ---
@@ -50,6 +64,996 @@
             }
             renderRequestsTables();
             renderVotingCards();
+        }
+
+        function backlogPath(suffix = '') {
+            return `/backlog${suffix}?workspaceId=${encodeURIComponent(state.currentWorkspace)}`;
+        }
+
+        async function loadBacklog() {
+            const workspaceId = state.currentWorkspace;
+            if (!workspaceId) {
+                state.backlog = [];
+                state.backlogOptions = { requests: [], teams: [], sprints: [], releases: [] };
+                state.backlogHistory = [];
+                state.backlogHistoryError = '';
+                state.sprints = [];
+                state.availableSprintFeatures = [];
+                state.selectedSprintId = '';
+                state.sprintItems = [];
+                state.sprintTraceability = [];
+                state.userStories = [];
+                state.storyFeatureOptions = [];
+                renderBacklog();
+                renderBacklogHistory();
+                renderSprintControls();
+                renderSprintBoard();
+                renderSprintTraceability();
+                renderWorkspaceStories();
+                return;
+            }
+            try {
+                const dados = await api(`/backlog?workspaceId=${encodeURIComponent(workspaceId)}`);
+                if (workspaceId !== state.currentWorkspace) return;
+                state.backlog = dados.items;
+                state.backlogOptions = dados.options;
+            } catch (err) {
+                showToast(err.message);
+            }
+            await loadBacklogHistory(workspaceId);
+            renderBacklog();
+        }
+
+        async function loadBacklogHistory(workspaceId = state.currentWorkspace) {
+            if (!workspaceId) {
+                state.backlogHistory = [];
+                state.backlogHistoryError = '';
+                renderBacklogHistory();
+                return;
+            }
+            try {
+                const history = await api(`/backlog/history?workspaceId=${encodeURIComponent(workspaceId)}`);
+                if (workspaceId !== state.currentWorkspace) return;
+                state.backlogHistory = history;
+                state.backlogHistoryError = '';
+            } catch (err) {
+                if (workspaceId !== state.currentWorkspace) return;
+                state.backlogHistoryError = err.message;
+                showToast(err.message);
+            }
+            renderBacklogHistory();
+        }
+
+        function renderBacklogHistory() {
+            const body = document.getElementById('backlog-history-body');
+            if (!body) return;
+            if (state.backlogHistoryError) {
+                body.innerHTML = `<tr><td colspan="4" class="p-3 text-center text-red-600">${esc(state.backlogHistoryError)}</td></tr>`;
+                return;
+            }
+            if (!state.backlogHistory.length) {
+                body.innerHTML = '<tr><td colspan="4" class="p-3 text-center text-slate-400">Ainda não existem alterações no Product Backlog.</td></tr>';
+                return;
+            }
+
+            const labelsAcao = { criar: 'Criado', editar: 'Editado', eliminar: 'Eliminado', reordenar: 'Reordenado' };
+            body.innerHTML = state.backlogHistory.map(entry => {
+                const data = new Date(entry.date);
+                const dataFormatada = Number.isNaN(data.getTime()) ? 'Data indisponível' : data.toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' });
+                return `
+                    <tr class="border-b border-slate-100 align-top">
+                        <td class="whitespace-nowrap p-2.5 text-slate-600">${esc(dataFormatada)}</td>
+                        <td class="p-2.5">
+                            <span class="font-medium text-slate-800">${esc(entry.author?.name || 'Utilizador desconhecido')}</span>
+                            ${entry.author?.email ? `<span class="mt-0.5 block text-[10px] text-slate-400">${esc(entry.author.email)}</span>` : ''}
+                        </td>
+                        <td class="p-2.5"><span class="tag">${esc(labelsAcao[entry.action] || entry.action)}</span></td>
+                        <td class="p-2.5 text-slate-600">${esc(entry.content)}</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function optionMarkup(opcoes, selecionado, labelVazio) {
+            return `<option value="">${labelVazio}</option>${opcoes.map(opcao => `
+                <option value="${esc(opcao.id)}" ${opcao.id === selecionado ? 'selected' : ''}>${esc(opcao.name || opcao.title)}</option>
+            `).join('')}`;
+        }
+
+        function renderBacklogEditor(item, estadoInicial) {
+            const opcoes = state.backlogOptions;
+            const estado = item?.state || estadoInicial;
+            const dependencias = item?.dependencies || [];
+            return `
+                <form class="bg-white p-3 rounded-md border border-slate-200 border-l-4 border-l-[#d9480f] shadow-sm text-xs space-y-3" onsubmit="saveBacklogItem(event)">
+                    ${item ? `
+                    <button type="button" onclick="toggleBacklogEditor('${esc(item.id)}')" aria-label="Recolher detalhes de ${esc(item.title)}" class="flex w-full items-center justify-between gap-2 border-b border-slate-100 pb-2 text-left font-bold text-slate-800 hover:text-orange-700">
+                        <span class="truncate">${esc(item.title)}</span>
+                        <i class="fa-solid fa-chevron-up shrink-0 text-[10px]"></i>
+                    </button>` : '<div class="border-b border-slate-100 pb-2 font-bold text-slate-800">Nova funcionalidade</div>'}
+
+                    <label class="block font-semibold" for="backlog-title">Nome</label>
+                    <input id="backlog-title" name="title" required maxlength="200" value="${esc(item?.title || '')}" class="w-full p-1.5 border rounded bg-slate-50 text-xs" placeholder="Nome da funcionalidade">
+
+                    <label class="block font-semibold" for="backlog-description">Descrição</label>
+                    <textarea id="backlog-description" name="description" rows="2" class="w-full p-1.5 border rounded bg-slate-50 text-xs" placeholder="Descreva a funcionalidade">${esc(item?.description || '')}</textarea>
+
+                    <label class="block font-semibold" for="backlog-state">Estado</label>
+                    <select id="backlog-state" name="state" class="w-full p-1.5 border rounded bg-slate-50 text-xs">
+                        <option value="POR_FAZER" ${estado === 'POR_FAZER' ? 'selected' : ''}>Por fazer</option>
+                        <option value="EM_PROGRESSO" ${estado === 'EM_PROGRESSO' ? 'selected' : ''}>Em desenvolvimento</option>
+                        <option value="FEITO" ${estado === 'FEITO' ? 'selected' : ''}>Concluído</option>
+                    </select>
+
+                    <label class="block font-semibold" for="backlog-team">Equipa</label>
+                    <select id="backlog-team" name="teamId" class="w-full p-1.5 border rounded bg-slate-50 text-xs">
+                        ${optionMarkup(opcoes.teams, item?.teamId, 'Sem equipa associada')}
+                    </select>
+
+                    <label class="block font-semibold" for="backlog-request"><i class="fa-solid fa-link"></i> Pedido associado</label>
+                    <select id="backlog-request" name="requestId" class="w-full p-1.5 border rounded bg-slate-50 text-xs">
+                        ${optionMarkup(opcoes.requests, item?.requestId, 'Sem pedido associado')}
+                    </select>
+
+                    <label class="block font-semibold" for="backlog-sprint"><i class="fa-solid fa-flag-checkered"></i> Sprint</label>
+                    <select id="backlog-sprint" name="sprintId" class="w-full p-1.5 border rounded bg-slate-50 text-xs">
+                        ${optionMarkup(opcoes.sprints, item?.sprintId, 'Sem sprint associada')}
+                    </select>
+
+                    <label class="block font-semibold" for="backlog-release">Release</label>
+                    <select id="backlog-release" name="releaseId" class="w-full p-1.5 border rounded bg-slate-50 text-xs">
+                        ${optionMarkup(opcoes.releases, item?.releaseId, 'Sem release associada')}
+                    </select>
+
+                    <span class="block font-semibold">Dependências</span>
+                    <details id="backlog-dependencies" class="relative">
+                        <summary class="flex cursor-pointer list-none items-center justify-between rounded border bg-slate-50 p-1.5 text-xs">
+                            <span id="backlog-dependencies-label">${dependencias.length ? `${dependencias.length} selecionada(s)` : 'Selecionar dependências'}</span>
+                            <i class="fa-solid fa-chevron-down text-[10px]"></i>
+                        </summary>
+                        <div id="backlog-dependency-options" class="absolute z-20 mt-1 max-h-40 w-full overflow-y-auto rounded border border-slate-200 bg-white p-2 shadow-lg">
+                        ${state.backlog.map(feature => `
+                            <label class="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 hover:bg-slate-50 ${feature.id === item?.id ? 'text-slate-400' : 'text-slate-700'}">
+                                <input type="checkbox" name="dependencyIds" value="${esc(feature.id)}" ${feature.id === item?.id ? 'disabled' : ''} ${dependencias.some(dependency => dependency.id === feature.id) ? 'checked' : ''} onchange="updateBacklogDependencyLabel()">
+                                <span>${esc(feature.title)}</span>
+                            </label>
+                        `).join('')}
+                        ${state.backlog.length ? '' : '<span class="block px-1.5 py-1 text-slate-500">Ainda não existem itens neste workspace.</span>'}
+                        </div>
+                    </details>
+
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block font-semibold" for="backlog-impact">Impacto</label>
+                            <select id="backlog-impact" name="impact" class="w-full p-1 border rounded text-xs bg-slate-50">
+                                <option value="">Não definido</option>
+                                <option value="ALTO" ${item?.impact === 'ALTO' ? 'selected' : ''}>Alto</option>
+                                <option value="MEDIO" ${item?.impact === 'MEDIO' ? 'selected' : ''}>Médio</option>
+                                <option value="BAIXO" ${item?.impact === 'BAIXO' ? 'selected' : ''}>Baixo</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block font-semibold" for="backlog-effort">Esforço</label>
+                            <select id="backlog-effort" name="effort" class="w-full p-1 border rounded text-xs bg-slate-50">
+                                <option value="">Não definido</option>
+                                <option value="ALTO" ${item?.effort === 'ALTO' ? 'selected' : ''}>Alto</option>
+                                <option value="MEDIO" ${item?.effort === 'MEDIO' ? 'selected' : ''}>Médio</option>
+                                <option value="BAIXO" ${item?.effort === 'BAIXO' ? 'selected' : ''}>Baixo</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block font-semibold" for="backlog-start-date">Data de início</label>
+                            <input id="backlog-start-date" name="startDate" type="date" value="${esc(item?.startDate || '')}" class="w-full p-1 border rounded text-xs bg-slate-50">
+                        </div>
+                        <div>
+                            <label class="block font-semibold" for="backlog-end-date">Data de fim</label>
+                            <input id="backlog-end-date" name="endDate" type="date" value="${esc(item?.endDate || '')}" class="w-full p-1 border rounded text-xs bg-slate-50">
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3">
+                        <button type="submit" class="btn col-span-2 flex items-center justify-center gap-2 py-2"><i class="fa-solid fa-floppy-disk"></i><span>Guardar alterações</span></button>
+                        <button type="button" onclick="cancelBacklogEditor()" class="btn btn-outline flex items-center justify-center gap-2 py-1.5"><i class="fa-solid fa-xmark"></i><span>Cancelar</span></button>
+                        ${item ? `<button type="button" onclick="deleteBacklogItem('${esc(item.id)}')" class="btn btn-outline flex items-center justify-center gap-2 py-1.5 text-red-600 hover:bg-red-50"><i class="fa-solid fa-trash"></i><span>Eliminar</span></button>` : '<span class="col-span-1"></span>'}
+                    </div>
+                </form>
+            `;
+        }
+
+        function renderBacklog() {
+            const board = document.getElementById('backlog-board');
+            if (!board) return;
+            const colunas = [
+                { estado: 'POR_FAZER', titulo: 'To Do', border: 'border-[#d9480f]' },
+                { estado: 'EM_PROGRESSO', titulo: 'In Progress', border: 'border-orange-500' },
+                { estado: 'FEITO', titulo: 'Done', border: 'border-green-600' }
+            ];
+            const eGestor = state.currentUser?.role === 'Gestor de Produto';
+
+            board.innerHTML = colunas.map(coluna => {
+                const items = state.backlog.filter(item => item.state === coluna.estado);
+                const editor = state.backlogEditor?.state === coluna.estado ? state.backlogEditor : null;
+                const cards = items.map(item => {
+                    if (editor?.id === item.id) return renderBacklogEditor(item, coluna.estado);
+                    return eGestor
+                        ? `<button type="button" draggable="true" ondragstart="startBacklogDrag(event, '${esc(item.id)}')" ondragover="allowBacklogDrop(event, '${esc(item.id)}')" ondrop="dropBacklogItem(event, '${esc(item.id)}')" ondragend="endBacklogDrag()" onclick="openBacklogEditor('${esc(item.id)}')" class="w-full text-left bg-white p-3 rounded-md border-l-4 ${coluna.border} shadow-sm text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-move">${esc(item.title)}</button>`
+                        : `<div class="bg-white p-3 rounded-md border-l-4 ${coluna.border} shadow-sm text-xs font-semibold text-slate-800">${esc(item.title)}</div>`;
+                });
+                if (editor && !editor.id) cards.push(renderBacklogEditor(null, coluna.estado));
+                return `
+                    <div class="bg-slate-100 p-3 rounded-xl border border-slate-200 min-h-[220px] space-y-2">
+                        <h3 class="text-xs font-bold text-slate-800 mb-3 border-b border-slate-200 pb-2 flex justify-between items-center">
+                            <span>${coluna.titulo} <span class="text-slate-400 font-normal">(${items.length})</span></span>
+                            ${eGestor ? `<button type="button" onclick="openBacklogEditor(null, '${coluna.estado}')" class="btn py-0.5 px-2" aria-label="Adicionar funcionalidade a ${coluna.titulo}">+</button>` : ''}
+                        </h3>
+                        ${cards.join('') || '<p class="text-xs text-slate-400">Sem funcionalidades.</p>'}
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function startBacklogDrag(event, id) {
+            if (state.currentUser?.role !== 'Gestor de Produto') {
+                event.preventDefault();
+                return;
+            }
+            state.draggedBacklogId = id;
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', id);
+        }
+
+        function endBacklogDrag() {
+            state.draggedBacklogId = null;
+        }
+
+        function allowBacklogDrop(event, targetId) {
+            const dragged = state.backlog.find(item => item.id === state.draggedBacklogId);
+            const target = state.backlog.find(item => item.id === targetId);
+            if (!dragged || !target || dragged.state !== target.state || dragged.id === target.id) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+        }
+
+        async function dropBacklogItem(event, targetId) {
+            event.preventDefault();
+            const draggedId = event.dataTransfer.getData('text/plain') || state.draggedBacklogId;
+            state.draggedBacklogId = null;
+            if (!draggedId || draggedId === targetId) return;
+
+            const original = [...state.backlog].sort((a, b) => a.position - b.position);
+            const ordered = [...original];
+            const draggedIndex = ordered.findIndex(item => item.id === draggedId);
+            const targetIndex = ordered.findIndex(item => item.id === targetId);
+            if (draggedIndex < 0 || targetIndex < 0) return;
+            if (ordered[draggedIndex].state !== ordered[targetIndex].state) return;
+
+            const [dragged] = ordered.splice(draggedIndex, 1);
+            ordered.splice(draggedIndex < targetIndex ? targetIndex - 1 : targetIndex, 0, dragged);
+            if (ordered.every((item, index) => item.id === original[index].id)) return;
+
+            state.backlog = ordered.map((item, position) => ({ ...item, position }));
+            renderBacklog();
+            try {
+                const { items } = await api(backlogPath('/reorder'), {
+                    method: 'PUT',
+                    body: { itemIds: state.backlog.map(item => item.id) }
+                });
+                state.backlog = items;
+                renderBacklog();
+                showToast('Ordem do backlog atualizada.');
+                await loadBacklogHistory();
+            } catch (err) {
+                state.backlog = original;
+                renderBacklog();
+                showToast(err.message);
+            }
+        }
+
+        function openBacklogEditor(id, estado) {
+            const item = id ? state.backlog.find(feature => feature.id === id) : null;
+            state.backlogEditor = item
+                ? { id: item.id, state: item.state }
+                : { id: null, state: estado || 'POR_FAZER' };
+            renderBacklog();
+        }
+
+        function toggleBacklogEditor(id) {
+            if (state.backlogEditor?.id !== id) return;
+            state.backlogEditor = null;
+            renderBacklog();
+        }
+
+        function cancelBacklogEditor() {
+            state.backlogEditor = null;
+            renderBacklog();
+        }
+
+        function updateBacklogDependencyLabel() {
+            const quantidade = document.querySelectorAll('#backlog-dependency-options input[name="dependencyIds"]:checked').length;
+            const label = document.getElementById('backlog-dependencies-label');
+            if (label) label.textContent = quantidade ? `${quantidade} selecionada(s)` : 'Selecionar dependências';
+        }
+
+        async function saveBacklogItem(event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const dados = new FormData(form);
+            const body = {
+                title: dados.get('title'),
+                description: dados.get('description'),
+                state: dados.get('state'),
+                teamId: dados.get('teamId'),
+                requestId: dados.get('requestId'),
+                sprintId: dados.get('sprintId'),
+                releaseId: dados.get('releaseId'),
+                dependencyIds: dados.getAll('dependencyIds'),
+                impact: dados.get('impact'),
+                effort: dados.get('effort'),
+                startDate: dados.get('startDate'),
+                endDate: dados.get('endDate')
+            };
+            const id = state.backlogEditor?.id;
+            try {
+                const item = await api(backlogPath(id ? `/${encodeURIComponent(id)}` : ''), {
+                    method: id ? 'PUT' : 'POST',
+                    body
+                });
+                state.backlog = id
+                    ? state.backlog.map(feature => feature.id === id ? item : feature)
+                    : [...state.backlog, item];
+                state.backlogEditor = null;
+                renderBacklog();
+                showToast('Funcionalidade guardada com sucesso.');
+                await loadBacklog();
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        function deleteBacklogItem(id) {
+            const item = state.backlog.find(feature => feature.id === id);
+            if (!item) return;
+            openModal(
+                'Eliminar funcionalidade',
+                `Deseja eliminar "${item.title}"? Esta ação não pode ser desfeita.`,
+                async () => {
+                    try {
+                        await api(backlogPath(`/${encodeURIComponent(id)}`), { method: 'DELETE' });
+                        state.backlog = state.backlog.filter(feature => feature.id !== id);
+                        state.backlogEditor = null;
+                        renderBacklog();
+                        showToast('Funcionalidade eliminada.');
+                        await loadBacklog();
+                    } catch (err) {
+                        showToast(err.message);
+                    }
+                }
+            );
+        }
+
+        function sprintPath(sprintId = '', suffix = '') {
+            const path = sprintId ? `/sprints/${encodeURIComponent(sprintId)}${suffix}` : '/sprints';
+            return `${path}?workspaceId=${encodeURIComponent(state.currentWorkspace)}`;
+        }
+
+        function workspaceStoriesPath(suffix = '') {
+            return `/sprints/user-stories${suffix}?workspaceId=${encodeURIComponent(state.currentWorkspace)}`;
+        }
+
+        function sprintStateLabel(value) {
+            return ({
+                POR_FAZER: 'Por fazer',
+                EM_DESENVOLVIMENTO: 'Em desenvolvimento',
+                EM_TESTES: 'Em testes',
+                CONCLUIDO: 'Concluído'
+            })[value] || value;
+        }
+
+        function sprintLifecycleLabel(value) {
+            return ({ PLANEADA: 'Planeada', EM_CURSO: 'Em curso', CONCLUIDA: 'Concluída' })[value] || value;
+        }
+
+        async function loadSprints() {
+            const workspaceId = state.currentWorkspace;
+            if (!workspaceId) {
+                state.sprints = [];
+                state.availableSprintFeatures = [];
+                state.selectedSprintId = '';
+                state.sprintItems = [];
+                state.sprintTraceability = [];
+                state.userStories = [];
+                state.storyFeatureOptions = [];
+                renderSprintControls();
+                renderSprintBoard();
+                renderSprintTraceability();
+                renderWorkspaceStories();
+                return;
+            }
+            await loadWorkspaceStories(workspaceId);
+            try {
+                const data = await api(sprintPath());
+                if (workspaceId !== state.currentWorkspace) return;
+                state.sprints = data.sprints || [];
+                state.availableSprintFeatures = data.availableFeatures || [];
+                if (!state.sprints.some(sprint => sprint.id === state.selectedSprintId)) {
+                    state.selectedSprintId = state.sprints[0]?.id || '';
+                }
+                renderSprintControls();
+                await loadSprintBoard();
+            } catch (err) {
+                if (workspaceId !== state.currentWorkspace) return;
+                state.sprints = [];
+                state.availableSprintFeatures = [];
+                state.selectedSprintId = '';
+                renderSprintControls();
+                renderSprintBoard();
+                renderSprintTraceability();
+                renderWorkspaceStories();
+                showToast(err.message);
+            }
+        }
+
+        async function loadWorkspaceStories(workspaceId = state.currentWorkspace) {
+            if (!workspaceId) {
+                state.userStories = [];
+                state.storyFeatureOptions = [];
+                renderWorkspaceStories();
+                return;
+            }
+            try {
+                const result = await api(`/sprints/user-stories?workspaceId=${encodeURIComponent(workspaceId)}`);
+                if (workspaceId !== state.currentWorkspace) return;
+                state.userStories = result.items || [];
+                state.storyFeatureOptions = result.features || [];
+                renderWorkspaceStories();
+                renderSprintStoryFeatureOptions();
+            } catch (err) {
+                if (workspaceId !== state.currentWorkspace) return;
+                state.userStories = [];
+                state.storyFeatureOptions = [];
+                renderWorkspaceStories();
+                showToast(err.message);
+            }
+        }
+
+        async function loadSprintBoard() {
+            const workspaceId = state.currentWorkspace;
+            const sprintId = state.selectedSprintId;
+            if (!workspaceId || !sprintId) {
+                state.sprintItems = [];
+                state.sprintTraceability = [];
+                renderSprintBoard();
+                renderSprintTraceability();
+                return;
+            }
+            try {
+                const [board, traceability] = await Promise.all([
+                    api(sprintPath(sprintId, '/board')),
+                    api(sprintPath(sprintId, '/rastreabilidade'))
+                ]);
+                if (workspaceId !== state.currentWorkspace || sprintId !== state.selectedSprintId) return;
+                state.sprintItems = board.items || [];
+                state.availableSprintFeatures = board.availableFeatures || state.availableSprintFeatures;
+                state.sprintTraceability = traceability;
+                renderSprintControls();
+                renderSprintBoard();
+                renderSprintTraceability();
+            } catch (err) {
+                if (workspaceId !== state.currentWorkspace || sprintId !== state.selectedSprintId) return;
+                state.sprintItems = [];
+                state.sprintTraceability = [];
+                renderSprintBoard();
+                renderSprintTraceability();
+                showToast(err.message);
+            }
+        }
+
+        function renderSprintControls() {
+            const selector = document.getElementById('sprint-select');
+            if (!selector) return;
+            selector.innerHTML = state.sprints.length
+                ? state.sprints.map(sprint => `<option value="${esc(sprint.id)}" ${sprint.id === state.selectedSprintId ? 'selected' : ''}>${esc(sprint.name)}</option>`).join('')
+                : '<option value="">Sem sprints</option>';
+            selector.disabled = !state.sprints.length;
+
+            const selected = state.sprints.find(sprint => sprint.id === state.selectedSprintId);
+            const manager = state.currentUser?.role === 'Gestor de Produto' && Boolean(state.currentWorkspace);
+            const editButton = document.getElementById('sprint-edit-btn');
+            const deleteButton = document.getElementById('sprint-delete-btn');
+            const createButton = document.getElementById('sprint-create-btn');
+            const assignment = document.getElementById('sprint-feature-assignment');
+            editButton.disabled = !selected;
+            deleteButton.disabled = !selected;
+            createButton.classList.toggle('hidden', !manager);
+            editButton.classList.toggle('hidden', !manager);
+            deleteButton.classList.toggle('hidden', !manager);
+            assignment.classList.toggle('hidden', !manager || !selected);
+
+            const featureSelect = document.getElementById('sprint-feature-select');
+            featureSelect.innerHTML = state.availableSprintFeatures.length
+                ? state.availableSprintFeatures.map(item => `<option value="${esc(item.id)}">${esc(item.title)}</option>`).join('')
+                : '<option value="">Sem funcionalidades disponíveis</option>';
+            featureSelect.disabled = !state.availableSprintFeatures.length;
+            const addButton = assignment.querySelector('button');
+            if (addButton) addButton.disabled = !state.availableSprintFeatures.length;
+        }
+
+        function selectSprint(sprintId) {
+            state.selectedSprintId = sprintId;
+            renderSprintControls();
+            loadSprintBoard();
+        }
+
+        function renderSprintBoard() {
+            const board = document.getElementById('sprint-board');
+            if (!board) return;
+            const selected = state.sprints.find(sprint => sprint.id === state.selectedSprintId);
+            const summary = document.getElementById('sprint-summary');
+            if (!selected) {
+                summary.textContent = 'Selecione ou crie uma sprint.';
+                board.innerHTML = '<p class="col-span-full rounded-lg border border-dashed border-slate-300 p-8 text-center text-xs text-slate-400">Ainda não existem sprints neste workspace.</p>';
+                return;
+            }
+            summary.textContent = `${selected.startDate} – ${selected.endDate} · ${sprintLifecycleLabel(selected.state)}`;
+
+            const lanes = [
+                { state: 'POR_FAZER', title: 'To Do', border: 'border-slate-400' },
+                { state: 'EM_DESENVOLVIMENTO', title: 'Em Desenvolvimento', border: 'border-orange-500' },
+                { state: 'EM_TESTES', title: 'Em Testes', border: 'border-blue-500' },
+                { state: 'CONCLUIDO', title: 'Concluído', border: 'border-green-600' }
+            ];
+            const canUpdate = ['Gestor de Produto', 'Developer'].includes(state.currentUser?.role);
+            const canManage = state.currentUser?.role === 'Gestor de Produto';
+            board.innerHTML = lanes.map(lane => {
+                const items = state.sprintItems.filter(item => item.state === lane.state);
+                return `
+                    <div class="min-h-[220px] space-y-2 rounded-lg border border-slate-200 bg-slate-100 p-3">
+                        <h3 class="flex items-center justify-between border-b border-slate-200 pb-2 text-xs font-bold text-slate-800">
+                            <span>${lane.title}</span><span class="font-normal text-slate-400">${items.length}</span>
+                        </h3>
+                        ${items.map(item => renderSprintFeature(item, lane, canUpdate, canManage)).join('') || '<p class="pt-2 text-xs text-slate-400">Sem funcionalidades.</p>'}
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderSprintFeature(item, lane, canUpdate, canManage) {
+            return `
+                <article class="space-y-3 rounded-xl border border-slate-200 border-l-4 ${lane.border} bg-white p-4 text-xs shadow-sm transition hover:shadow-md">
+                    <div class="flex items-start justify-between gap-2">
+                        <h4 class="text-sm font-bold leading-snug text-slate-800">${esc(item.title)}</h4>
+                        <span class="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-600">${sprintStateLabel(item.state)}</span>
+                    </div>
+                    ${item.description ? `<p class="whitespace-pre-line leading-relaxed text-slate-600">${esc(item.description)}</p>` : ''}
+                    ${item.request ? `<div class="rounded-lg bg-orange-50 px-3 py-2 text-[11px] text-orange-800"><span class="font-semibold">Pedido associado</span><p class="mt-0.5">${esc(item.request.title)}</p></div>` : ''}
+                    ${canUpdate ? `
+                        <div>
+                            <label class="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500" for="sprint-state-${esc(item.id)}">Estado na sprint</label>
+                            <select id="sprint-state-${esc(item.id)}" onchange="updateSprintFeatureState('${esc(item.id)}', this.value)" class="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs">
+                            ${['POR_FAZER', 'EM_DESENVOLVIMENTO', 'EM_TESTES', 'CONCLUIDO'].map(status => `<option value="${status}" ${status === item.state ? 'selected' : ''}>${sprintStateLabel(status)}</option>`).join('')}
+                            </select>
+                        </div>
+                    ` : ''}
+                    <div class="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                        <span class="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] text-slate-600">${(item.stories || []).length} User Stories</span>
+                        ${canUpdate ? `<button type="button" onclick="openSprintStoryModal('${esc(item.id)}')" class="rounded-lg border border-orange-200 px-2.5 py-1.5 text-[10px] font-semibold text-orange-700 hover:bg-orange-50">+ User Story</button>` : ''}
+                    </div>
+                    ${(item.stories || []).length ? `<div class="max-h-24 space-y-1 overflow-y-auto border-l-2 border-slate-200 pl-2">${item.stories.map(story => `<p class="line-clamp-2 text-[10px] leading-relaxed text-slate-500">${esc(story.text)}</p>`).join('')}</div>` : ''}
+                    ${canManage ? `<button type="button" onclick="removeFeatureFromSprint('${esc(item.id)}')" class="text-[10px] font-medium text-red-600 hover:underline">Remover da sprint</button>` : ''}
+                </article>
+            `;
+        }
+
+        function renderSprintStoryFeatureOptions(selected = '') {
+            const selector = document.getElementById('sprint-story-feature-select');
+            if (!selector) return;
+            selector.innerHTML = `<option value="">Sem funcionalidade associada</option>${state.storyFeatureOptions.map(feature => `
+                <option value="${esc(feature.id)}" data-has-request="${feature.hasRequest ? 'true' : 'false'}" ${feature.id === selected ? 'selected' : ''}>${esc(feature.title)}</option>
+            `).join('')}`;
+            updateStoryGenerationControls();
+        }
+
+        function renderWorkspaceStories() {
+            const container = document.getElementById('workspace-user-stories');
+            if (!container) return;
+            const canEdit = Boolean(state.currentWorkspace) && ['Gestor de Produto', 'Developer'].includes(state.currentUser?.role);
+            const createButton = document.getElementById('user-story-create-btn');
+            if (createButton) createButton.classList.toggle('hidden', !canEdit);
+            if (!state.userStories.length) {
+                container.innerHTML = '<p class="rounded-lg border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500">Ainda não existem User Stories neste workspace. Pode criar uma sem a associar a um pedido ou a uma sprint.</p>';
+                return;
+            }
+            container.innerHTML = state.userStories.map(story => {
+                const criteria = (story.criteria || []).map(criterion => criterion.description).join('\n---\n');
+                const savedCriteria = (story.criteria || []).map((criterion, index) => `
+                    <div class="flex items-start justify-between gap-2 rounded-lg bg-slate-50 p-2 text-[10px]">
+                        <p class="whitespace-pre-line text-slate-600">${esc(criterion.description)}</p>
+                        ${canEdit ? `<button type="button" onclick="deleteWorkspaceStoryCriterion('${esc(story.id)}', '${esc(criterion.id)}')" class="shrink-0 text-red-600 hover:underline" aria-label="Eliminar critério ${index + 1}">Eliminar</button>` : ''}
+                    </div>
+                `).join('');
+                const implementations = (story.implementations || []).map(implementation => {
+                    return implementation.id && implementation.url && /^https?:\/\//i.test(implementation.url)
+                        ? `
+                            <div class="flex flex-col gap-2 sm:flex-row">
+                                <form class="flex min-w-0 flex-1 gap-2" onsubmit="updateWorkspaceStoryImplementation(event, '${esc(story.id)}', '${esc(implementation.id)}')">
+                                    <input id="workspace-story-implementation-${esc(implementation.id)}" name="url" type="url" required value="${esc(implementation.url)}" class="min-w-0 flex-1 rounded-lg border border-slate-200 p-2 text-[10px]">
+                                    <button type="submit" class="btn py-1.5 text-[10px]">Guardar URL</button>
+                                </form>
+                                <button type="button" onclick="deleteWorkspaceStoryImplementation('${esc(story.id)}', '${esc(implementation.id)}')" class="btn btn-outline py-1.5 text-[10px] text-red-600">Eliminar URL</button>
+                            </div>`
+                        : '';
+                }).join('');
+                return `
+                    <article class="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                        <div class="flex items-start justify-between gap-3">
+                            <div>
+                                <span class="text-[10px] font-semibold uppercase tracking-wide text-orange-700">User Story</span>
+                                <p class="mt-1 text-[11px] text-slate-500">${story.featureTitle ? `Funcionalidade: ${esc(story.featureTitle)}` : 'Sem funcionalidade associada'}</p>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <span class="rounded-full bg-slate-100 px-2 py-1 text-[10px] text-slate-500">${(story.criteria || []).length} critérios</span>
+                                ${canEdit ? `<button type="button" onclick="deleteWorkspaceStory('${esc(story.id)}')" class="text-[10px] font-medium text-red-600 hover:underline">Eliminar User Story</button>` : ''}
+                            </div>
+                        </div>
+                        <label for="workspace-story-text-${esc(story.id)}" class="block text-[10px] font-semibold text-slate-500">Texto</label>
+                        <textarea id="workspace-story-text-${esc(story.id)}" rows="2" ${canEdit ? '' : 'readonly'} class="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs">${esc(story.text)}</textarea>
+                        <label for="workspace-story-feature-${esc(story.id)}" class="block text-[10px] font-semibold text-slate-500">Funcionalidade associada (opcional)</label>
+                        <select id="workspace-story-feature-${esc(story.id)}" ${canEdit ? '' : 'disabled'} class="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs">
+                            <option value="">Sem funcionalidade associada</option>
+                            ${state.storyFeatureOptions.map(feature => `<option value="${esc(feature.id)}" ${feature.id === story.featureId ? 'selected' : ''}>${esc(feature.title)}</option>`).join('')}
+                        </select>
+                        <label for="workspace-story-criteria-${esc(story.id)}" class="block text-[10px] font-semibold text-slate-500">Critérios de aceitação (separe vários com ---)</label>
+                        <textarea id="workspace-story-criteria-${esc(story.id)}" rows="4" ${canEdit ? '' : 'readonly'} class="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px]" placeholder="Given/Dado ...&#10;When/Quando ...&#10;Then/Então ...">${esc(criteria)}</textarea>
+                        ${savedCriteria ? `<div class="space-y-1"><p class="text-[10px] font-semibold text-slate-500">Critérios guardados</p>${savedCriteria}</div>` : ''}
+                        <div class="flex flex-wrap gap-2">
+                            ${canEdit ? `
+                                <button type="button" onclick="generateWorkspaceStoryCriteria('${esc(story.id)}')" class="btn btn-outline py-1.5 text-[10px]"><i class="fa-solid fa-wand-magic-sparkles"></i> Gerar critérios</button>
+                                <button type="button" onclick="saveWorkspaceStory('${esc(story.id)}')" class="btn py-1.5 text-[10px]">Guardar história e critérios</button>
+                            ` : ''}
+                        </div>
+                        <div class="space-y-1 border-t border-slate-100 pt-2">
+                            <strong class="block text-[10px] uppercase tracking-wide text-slate-500">Implementações</strong>
+                            ${implementations || '<span class="text-xs text-slate-400">Sem implementação associada.</span>'}
+                            ${canEdit ? `
+                                <form class="flex flex-col gap-2 pt-2 sm:flex-row" onsubmit="addWorkspaceStoryImplementation(event, '${esc(story.id)}')">
+                                    <input name="url" type="url" required class="min-w-0 flex-1 rounded-lg border border-slate-200 p-2 text-[10px]" placeholder="URL da implementação">
+                                    <button type="submit" class="btn py-1.5 text-[10px]">Associar URL</button>
+                                </form>
+                            ` : ''}
+                        </div>
+                    </article>
+                `;
+            }).join('');
+        }
+
+        function renderSprintTraceability() {
+            const body = document.getElementById('sprint-traceability-body');
+            if (!body) return;
+            if (!state.selectedSprintId) {
+                body.innerHTML = '<tr><td colspan="4" class="p-3 text-center text-slate-400">Selecione uma sprint.</td></tr>';
+                return;
+            }
+            if (!state.sprintTraceability.length) {
+                body.innerHTML = '<tr><td colspan="4" class="p-3 text-center text-slate-400">Ainda não existem funcionalidades nesta sprint.</td></tr>';
+                return;
+            }
+            body.innerHTML = state.sprintTraceability.map(entry => {
+                const implementations = (entry.implementations || [])
+                    .filter(implementation => implementation.url && /^https?:\/\//i.test(implementation.url))
+                    .map(implementation => `<a class="block break-all text-blue-700 underline" href="${esc(implementation.url)}" target="_blank" rel="noopener noreferrer">${esc(implementation.url)}</a>`)
+                    .join('') || '<span class="text-slate-400">Sem implementação</span>';
+                return `<tr class="border-b border-slate-100 align-top">
+                    <td class="p-2.5">${esc(entry.request)}</td>
+                    <td class="p-2.5">${esc(entry.feature)}</td>
+                    <td class="p-2.5 whitespace-pre-wrap">${esc(entry.story)}</td>
+                    <td class="p-2.5">${implementations}</td>
+                </tr>`;
+            }).join('');
+        }
+
+        function openSprintModal(id = '') {
+            const sprint = state.sprints.find(item => item.id === id);
+            const form = document.getElementById('sprint-form');
+            form.reset();
+            form.dataset.sprintId = sprint?.id || '';
+            document.getElementById('sprint-modal-title').textContent = sprint ? 'Editar sprint' : 'Criar sprint';
+            document.getElementById('sprint-name').value = sprint?.name || '';
+            document.getElementById('sprint-start-date').value = sprint?.startDate || '';
+            document.getElementById('sprint-end-date').value = sprint?.endDate || '';
+            document.getElementById('sprint-state').value = sprint?.state || 'PLANEADA';
+            document.getElementById('sprint-modal').classList.remove('hidden');
+            document.getElementById('sprint-modal').classList.add('flex');
+        }
+
+        function closeSprintModal() {
+            document.getElementById('sprint-modal').classList.add('hidden');
+            document.getElementById('sprint-modal').classList.remove('flex');
+        }
+
+        async function saveSprint(event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const data = new FormData(form);
+            const sprintId = form.dataset.sprintId;
+            try {
+                const sprint = await api(sprintPath(sprintId), {
+                    method: sprintId ? 'PUT' : 'POST',
+                    body: {
+                        name: data.get('name'),
+                        startDate: data.get('startDate'),
+                        endDate: data.get('endDate'),
+                        state: data.get('state')
+                    }
+                });
+                if (!sprintId) state.selectedSprintId = sprint.id;
+                closeSprintModal();
+                showToast(sprintId ? 'Sprint atualizada.' : 'Sprint criada.');
+                await loadSprints();
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        function deleteSprint(sprintId) {
+            const sprint = state.sprints.find(item => item.id === sprintId);
+            if (!sprint) return;
+            openModal(
+                'Eliminar sprint',
+                `Eliminar "${sprint.name}"? As funcionalidades permanecem no Product Backlog e deixam de estar associadas à sprint.`,
+                async () => {
+                    try {
+                        await api(sprintPath(sprintId), { method: 'DELETE' });
+                        state.selectedSprintId = '';
+                        showToast('Sprint eliminada.');
+                        await loadSprints();
+                    } catch (err) {
+                        showToast(err.message);
+                    }
+                }
+            );
+        }
+
+        async function addFeatureToSprint() {
+            const featureId = document.getElementById('sprint-feature-select').value;
+            if (!featureId || !state.selectedSprintId) return;
+            try {
+                await api(sprintPath(state.selectedSprintId, '/items'), { method: 'POST', body: { featureId } });
+                showToast('Funcionalidade adicionada à sprint.');
+                await loadSprints();
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        async function removeFeatureFromSprint(featureId) {
+            if (!state.selectedSprintId) return;
+            try {
+                await api(sprintPath(state.selectedSprintId, `/items/${encodeURIComponent(featureId)}`), { method: 'DELETE' });
+                showToast('Funcionalidade removida da sprint.');
+                await loadSprints();
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        async function updateSprintFeatureState(featureId, status) {
+            if (!state.selectedSprintId) return;
+            try {
+                await api(sprintPath(state.selectedSprintId, `/items/${encodeURIComponent(featureId)}/estado`), {
+                    method: 'PUT',
+                    body: { state: status }
+                });
+                showToast('Estado da funcionalidade atualizado.');
+                await loadSprintBoard();
+            } catch (err) {
+                showToast(err.message);
+                await loadSprintBoard();
+            }
+        }
+
+        function openSprintStoryModal(featureId = '') {
+            const item = state.sprintItems.find(feature => feature.id === featureId)
+                || state.backlog.find(feature => feature.id === featureId);
+            state.sprintStorySuggestions = [];
+            document.getElementById('sprint-story-feature-title').textContent = item
+                ? `Funcionalidade: ${item.title}`
+                : 'Sem pedido, funcionalidade ou sprint obrigatórios.';
+            document.getElementById('sprint-story-text').value = '';
+            document.getElementById('sprint-story-criteria').value = '';
+            document.getElementById('sprint-story-suggestions-wrap').classList.add('hidden');
+            renderSprintStoryFeatureOptions(featureId);
+            document.getElementById('sprint-story-modal').classList.remove('hidden');
+            document.getElementById('sprint-story-modal').classList.add('flex');
+        }
+
+        function closeSprintStoryModal() {
+            document.getElementById('sprint-story-modal').classList.add('hidden');
+            document.getElementById('sprint-story-modal').classList.remove('flex');
+        }
+
+        function updateStoryGenerationControls() {
+            const selector = document.getElementById('sprint-story-feature-select');
+            const button = document.getElementById('sprint-story-generate-btn');
+            if (!selector || !button) return;
+            const option = selector.options[selector.selectedIndex];
+            button.classList.toggle('hidden', !option?.dataset.hasRequest || option.dataset.hasRequest !== 'true');
+        }
+
+        async function generateSprintStoryDraft() {
+            const featureId = document.getElementById('sprint-story-feature-select').value;
+            if (!featureId) {
+                showToast('Para gerar uma User Story, selecione uma funcionalidade ligada a um pedido.');
+                return;
+            }
+            try {
+                const result = await api(workspaceStoriesPath('/sugestoes'), {
+                    method: 'POST',
+                    body: { featureId }
+                });
+                state.sprintStorySuggestions = result.suggestions || [];
+                const selector = document.getElementById('sprint-story-suggestions');
+                selector.innerHTML = state.sprintStorySuggestions.map((suggestion, index) => (
+                    `<option value="${index}">${esc(suggestion)}</option>`
+                )).join('');
+                document.getElementById('sprint-story-suggestions-wrap').classList.toggle('hidden', !state.sprintStorySuggestions.length);
+                if (state.sprintStorySuggestions.length) {
+                    document.getElementById('sprint-story-text').value = state.sprintStorySuggestions[0];
+                    showToast('Rascunho gerado pelo Ollama local. Reveja antes de guardar.');
+                }
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        function selectSprintStorySuggestion(index) {
+            const suggestion = state.sprintStorySuggestions[Number(index)];
+            if (suggestion) document.getElementById('sprint-story-text').value = suggestion;
+        }
+
+        async function saveNewSprintStory(event) {
+            event.preventDefault();
+            const criteria = splitAcceptanceCriteria(document.getElementById('sprint-story-criteria').value);
+            try {
+                await api(workspaceStoriesPath(), {
+                    method: 'POST',
+                    body: {
+                        text: document.getElementById('sprint-story-text').value,
+                        featureId: document.getElementById('sprint-story-feature-select').value,
+                        criteria
+                    }
+                });
+                closeSprintStoryModal();
+                showToast('User Story guardada.');
+                await Promise.all([loadWorkspaceStories(), loadSprintBoard()]);
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        function splitAcceptanceCriteria(value) {
+            return String(value || '')
+                .split(/\r?\n\s*---\s*\r?\n/)
+                .map(item => item.trim())
+                .filter(Boolean);
+        }
+
+        async function saveWorkspaceStory(storyId) {
+            const text = document.getElementById(`workspace-story-text-${storyId}`).value;
+            const criteria = splitAcceptanceCriteria(document.getElementById(`workspace-story-criteria-${storyId}`).value);
+            const featureId = document.getElementById(`workspace-story-feature-${storyId}`).value;
+            try {
+                await api(workspaceStoriesPath(`/${encodeURIComponent(storyId)}`), {
+                    method: 'PUT',
+                    body: { text, criteria, featureId }
+                });
+                showToast('User Story e critérios guardados.');
+                await Promise.all([loadWorkspaceStories(), loadSprintBoard()]);
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        async function generateAcceptanceCriteria(text) {
+            const result = await api(workspaceStoriesPath('/criterios/sugestoes'), {
+                method: 'POST',
+                body: { text }
+            });
+            return result.suggestions || [];
+        }
+
+        async function generateSprintStoryCriteria() {
+            const text = document.getElementById('sprint-story-text').value;
+            try {
+                const suggestions = await generateAcceptanceCriteria(text);
+                document.getElementById('sprint-story-criteria').value = suggestions.join('\n---\n');
+                showToast('Critérios sugeridos por IA. Reveja antes de guardar.');
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        async function generateWorkspaceStoryCriteria(storyId) {
+            const text = document.getElementById(`workspace-story-text-${storyId}`).value;
+            try {
+                const suggestions = await generateAcceptanceCriteria(text);
+                document.getElementById(`workspace-story-criteria-${storyId}`).value = suggestions.join('\n---\n');
+                showToast('Critérios sugeridos por IA. Reveja antes de guardar.');
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        async function addWorkspaceStoryImplementation(event, storyId) {
+            event.preventDefault();
+            const data = new FormData(event.currentTarget);
+            try {
+                await api(workspaceStoriesPath(`/${encodeURIComponent(storyId)}/implementations`), {
+                    method: 'POST',
+                    body: { url: data.get('url') }
+                });
+                showToast('Implementação associada à User Story.');
+                await Promise.all([loadWorkspaceStories(), loadSprintBoard()]);
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        async function updateWorkspaceStoryImplementation(event, storyId, implementationId) {
+            event.preventDefault();
+            const data = new FormData(event.currentTarget);
+            try {
+                await api(workspaceStoriesPath(`/${encodeURIComponent(storyId)}/implementations/${encodeURIComponent(implementationId)}`), {
+                    method: 'PUT',
+                    body: { url: data.get('url') }
+                });
+                showToast('URL da implementação atualizado.');
+                await Promise.all([loadWorkspaceStories(), loadSprintBoard()]);
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        function deleteWorkspaceStory(storyId) {
+            openModal('Eliminar User Story', 'Deseja eliminar esta User Story, os seus critérios e as implementações associadas?', async () => {
+                try {
+                    await api(workspaceStoriesPath(`/${encodeURIComponent(storyId)}`), { method: 'DELETE' });
+                    showToast('User Story eliminada.');
+                    await Promise.all([loadWorkspaceStories(), loadSprintBoard()]);
+                } catch (err) {
+                    showToast(err.message);
+                }
+            });
+        }
+
+        function deleteWorkspaceStoryCriterion(storyId, criterionId) {
+            openModal('Eliminar critério de aceitação', 'Deseja eliminar este critério de aceitação?', async () => {
+                try {
+                    await api(workspaceStoriesPath(`/${encodeURIComponent(storyId)}/criteria/${encodeURIComponent(criterionId)}`), {
+                        method: 'DELETE'
+                    });
+                    showToast('Critério de aceitação eliminado.');
+                    await Promise.all([loadWorkspaceStories(), loadSprintBoard()]);
+                } catch (err) {
+                    showToast(err.message);
+                }
+            });
+        }
+
+        function deleteWorkspaceStoryImplementation(storyId, implementationId) {
+            openModal('Eliminar URL', 'Deseja eliminar este URL de implementação?', async () => {
+                try {
+                    await api(workspaceStoriesPath(`/${encodeURIComponent(storyId)}/implementations/${encodeURIComponent(implementationId)}`), {
+                        method: 'DELETE'
+                    });
+                    showToast('URL da implementação eliminado.');
+                    await Promise.all([loadWorkspaceStories(), loadSprintBoard()]);
+                } catch (err) {
+                    showToast(err.message);
+                }
+            });
         }
 
         // --- NAVEGAÇÃO DE AUTENTICAÇÃO ---
@@ -157,6 +1161,7 @@
             if (activeNav) {
                 activeNav.classList.add('active');
             }
+            if (viewId === 'sprints') loadSprints();
 
             // Títulos da barra superior
             const titles = {
@@ -179,11 +1184,31 @@
 
         function changeWorkspace(wsValue) {
             state.currentWorkspace = wsValue;
+            state.backlogEditor = null;
+            state.backlog = [];
+            state.backlogOptions = { requests: [], teams: [], sprints: [], releases: [] };
+            state.backlogHistory = [];
+            state.backlogHistoryError = '';
+            state.sprints = [];
+            state.availableSprintFeatures = [];
+            state.selectedSprintId = '';
+            state.sprintItems = [];
+            state.sprintTraceability = [];
+            state.userStories = [];
+            state.storyFeatureOptions = [];
+            renderBacklog();
+            renderBacklogHistory();
+            renderSprintControls();
+            renderSprintBoard();
+            renderSprintTraceability();
+            renderWorkspaceStories();
             localStorage.setItem('nexuseng_workspace', wsValue);
             document.querySelectorAll('#app-workspace-select, #teams-workspace-select').forEach(select => {
                 if (select) select.value = wsValue;
             });
             loadTeams();
+            loadBacklog();
+            if (state.currentView === 'sprints') loadSprints();
             const workspace = state.workspaces.find(w => w.id === wsValue);
             showToast(workspace ? `Workspace alterado para ${workspace.nome}` : 'Workspace selecionado');
         }
@@ -200,19 +1225,32 @@
             const options = state.workspaces.map(w =>
                 `<option value="${esc(w.id)}">${esc(w.nome)}</option>`
             ).join('');
+            const saved = localStorage.getItem('nexuseng_workspace');
+            const selected = state.workspaces.find(w => w.id === saved)?.id || state.workspaces[0]?.id || '';
+            state.currentWorkspace = selected;
+            if (selected) localStorage.setItem('nexuseng_workspace', selected);
+            else localStorage.removeItem('nexuseng_workspace');
             ['app-workspace-select', 'teams-workspace-select'].forEach(id => {
                 const select = document.getElementById(id);
                 if (!select) return;
                 select.innerHTML = options || '<option value="">Sem workspaces</option>';
-                const saved = localStorage.getItem('nexuseng_workspace');
-                const selected = state.workspaces.find(w => w.id === saved) ? saved : state.workspaces[0]?.id;
                 if (selected) {
-                    state.currentWorkspace = selected;
                     select.value = selected;
                 }
             });
             if (state.currentWorkspace && state.workspaces.length) {
                 loadTeams();
+                await loadBacklog();
+                if (state.currentView === 'sprints') await loadSprints();
+            } else {
+                state.teams = [];
+                state.backlog = [];
+                state.backlogOptions = { requests: [], teams: [], sprints: [], releases: [] };
+                state.backlogHistory = [];
+                state.backlogHistoryError = '';
+                renderBacklog();
+                renderBacklogHistory();
+                if (state.currentView === 'sprints') await loadSprints();
             }
         }
 
@@ -270,16 +1308,43 @@
             `).join('');
         }
 
-        async function createWorkspace() {
-            const nome = window.prompt('Nome do workspace');
-            if (!nome) return;
-            const descricao = window.prompt('Descrição do workspace') || '';
+        function createWorkspace() {
+            document.getElementById('workspace-form').reset();
+            const modal = document.getElementById('workspace-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            document.getElementById('workspace-name').focus();
+        }
+
+        function closeWorkspaceModal() {
+            const modal = document.getElementById('workspace-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+            document.getElementById('workspace-form').reset();
+        }
+
+        async function submitWorkspaceForm(event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const data = new FormData(form);
+            const button = document.getElementById('workspace-submit-btn');
+            button.disabled = true;
             try {
-                await api('/workspaces', { method: 'POST', body: { nome: nome.trim(), descricao: descricao.trim() } });
-                showToast('Workspace criado com sucesso.');
+                await api('/workspaces', {
+                    method: 'POST',
+                    body: {
+                        nome: data.get('nome').trim(),
+                        descricao: data.get('descricao').trim(),
+                        softwareNome: data.get('softwareNome').trim()
+                    }
+                });
+                closeWorkspaceModal();
+                showToast('Workspace e software criados com sucesso.');
                 await loadWorkspaces();
             } catch (err) {
                 showToast(err.message);
+            } finally {
+                button.disabled = false;
             }
         }
 
@@ -635,6 +1700,7 @@
 
         function closeModal() {
             document.getElementById('generic-modal').classList.add('hidden');
+            pendingModalAction = null;
         }
 
         document.getElementById('modal-confirm-btn').addEventListener('click', () => {
