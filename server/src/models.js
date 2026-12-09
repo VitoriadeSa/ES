@@ -267,6 +267,11 @@ const funcionalidadeSchema = new Schema(
     dependencias: [{ type: ObjectId, ref: 'Funcionalidade' }],
     releaseId: { type: ObjectId, ref: 'Release' }, // opcional (0..1)
     sprintId: { type: ObjectId, ref: 'Sprint' }, // sprint atual (opcional)
+    estadoSprint: {
+      type: String,
+      enum: ['POR_FAZER', 'EM_DESENVOLVIMENTO', 'EM_TESTES', 'CONCLUIDO'],
+      default: 'POR_FAZER',
+    },
     impacto: { type: String, enum: NIVEL },
     esforco: { type: String, enum: NIVEL },
     equipaId: { type: ObjectId, ref: 'Equipa' }, // equipa responsável (opcional)
@@ -307,10 +312,11 @@ funcionalidadeSchema.pre('validate', async function () {
 
 // C6-US-02: o estado não pode mudar se a funcionalidade pertence a uma release já lançada
 funcionalidadeSchema.pre('validate', async function () {
-  if (this.isNew || !this.isModified('estado') || !this.releaseId) return;
+  if (this.isNew || (!this.isModified('estado') && !this.isModified('estadoSprint')) || !this.releaseId) return;
   const release = await this.model('Release').findById(this.releaseId, 'estado').lean();
   if (release && release.estado === 'LANCADA') {
-    this.invalidate('estado', 'Não é possível alterar o estado: a release já foi lançada.');
+    const campo = this.isModified('estadoSprint') ? 'estadoSprint' : 'estado';
+    this.invalidate(campo, 'Não é possível alterar o estado: a release já foi lançada.');
   }
 });
 const Funcionalidade = model('Funcionalidade', funcionalidadeSchema);
@@ -358,20 +364,21 @@ const criterioSchema = new Schema({
 criterioSchema.pre('validate', function () {
   if (!this.formatoPredefinido) return;
   const d = this.descricao || '';
-  const valido = /(given|dado)/i.test(d) && /(when|quando)/i.test(d) && /(then|ent[aã]o)/i.test(d);
+  const valido = /^\s*(given|dado)\b[\s\S]+?\b(when|quando)\b[\s\S]+?\b(then|ent[aã]o)\b[\s\S]+$/i.test(d);
   if (!valido) this.invalidate('descricao', 'O critério tem de seguir o formato Given-When-Then.');
 });
 
 const implementacaoSchema = new Schema({
-  tipo: { type: String, enum: ['COMMIT', 'PULL_REQUEST'], required: true },
-  referencia: { type: String, required: true },
+  tipo: { type: String, enum: ['COMMIT', 'PULL_REQUEST'] },
+  referencia: String,
   url: String,
   estado: { type: String, enum: ['EM_CURSO', 'CONCLUIDA'], default: 'EM_CURSO' },
 });
 
 const userStorySchema = new Schema(
   {
-    funcionalidadeId: { type: ObjectId, ref: 'Funcionalidade', required: true, index: true },
+    workspaceId: { type: ObjectId, ref: 'Workspace', required: true, index: true },
+    funcionalidadeId: { type: ObjectId, ref: 'Funcionalidade', index: true },
     texto: { type: String, required: true },
     personaId: { type: ObjectId, ref: 'Persona' },
     cenarioIds: [{ type: ObjectId, ref: 'Cenario' }],

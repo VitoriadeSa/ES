@@ -24,6 +24,9 @@ app.get('/api/health', (req, res) => {
   res.json({ ok: true, baseDeDados: mongoose.connection.readyState === 1 ? 'ligada' : 'desligada' });
 });
 app.use('/api/auth', require('./routes/auth'));
+app.use('/api/workspaces', require('./routes/workspaces'));
+app.use('/api/backlog', require('./routes/backlog'));
+app.use('/api/sprints', require('./routes/sprints'));
 app.use('/api/pedidos', require('./routes/pedidos'));
 
 // Front-end servido pelo próprio servidor: só estes ficheiros (nunca a pasta

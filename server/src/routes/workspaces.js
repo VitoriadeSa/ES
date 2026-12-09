@@ -97,11 +97,29 @@ router.post('/', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
     const nome = String(req.body.nome || '').trim();
     const descricao = String(req.body.descricao || '').trim();
+    const softwareNome = String(req.body.softwareNome || '').trim();
     if (!nome) return res.status(400).json({ error: 'O nome do workspace é obrigatório.' });
+    if (!softwareNome) return res.status(400).json({ error: 'O nome do software é obrigatório.' });
 
     const workspace = await Workspace.create({ nome, descricao, criadoPor: req.utilizador.id });
+    let software;
+    try {
+      software = await Software.create({
+        workspaceId: workspace._id,
+        nome: softwareNome,
+        estado: 'ATIVO',
+      });
+    } catch (err) {
+      await workspace.deleteOne();
+      throw err;
+    }
     await registarAlteracao(workspace._id, req.utilizador.id, 'Workspace', 'criar', `Workspace "${nome}" criado`);
-    res.status(201).json({ id: String(workspace._id), nome: workspace.nome, descricao: workspace.descricao || '' });
+    res.status(201).json({
+      id: String(workspace._id),
+      nome: workspace.nome,
+      descricao: workspace.descricao || '',
+      software: { id: String(software._id), nome: software.nome },
+    });
   } catch (err) {
     next(err);
   }
