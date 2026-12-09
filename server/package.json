@@ -9,7 +9,7 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "test": "node --test",
-    "check": "node --check src/index.js && node --check src/bootstrap.js && node --check src/models.js && node --check src/abrir.js && node --check src/auth.js && node --check src/mappers.js && node --check src/servicos.js && node --check src/routes/auth.js && node --check src/routes/pedidos.js"
+    "check": "node --check src/index.js && node --check src/bootstrap.js && node --check src/models.js && node --check src/abrir.js && node --check src/auth.js && node --check src/mappers.js && node --check src/servicos.js && node --check src/routes/auth.js && node --check src/routes/pedidos.js && node --check src/routes/workspaces.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
