@@ -927,13 +927,12 @@
                         
                         <div class="flex flex-wrap items-center gap-2 text-xs">
                             <label class="font-semibold text-slate-700">Workspace:</label>
-                            <select class="p-2 border border-slate-200 rounded-md bg-white text-xs min-w-[150px]">
-                                <option value="workspace-1" selected>Workspace 1</option>
-                                <option value="workspace-2">Workspace 2</option>
-                            </select>
-                            <button onclick="showToast('Criar Workspace')" class="btn py-2 px-3"><i class="fa-solid fa-plus"></i></button>
-                            <button onclick="showToast('Editar Workspace')" class="btn py-2 px-3"><i class="fa-solid fa-pencil"></i></button>
-                            <button onclick="showToast('Eliminar Workspace')" class="btn py-2 px-3"><i class="fa-solid fa-trash"></i></button>
+                                <select id="teams-workspace-select" onchange="changeWorkspace(this.value)" class="p-2 border border-slate-200 rounded-md bg-white text-xs min-w-[150px]">
+                                    <option value="">Sem workspaces</option>
+                                </select>
+                                <button id="workspace-create-btn" onclick="createWorkspace()" class="btn py-2 px-3" title="Criar Workspace"><i class="fa-solid fa-plus"></i></button>
+                                <button onclick="editWorkspace()" class="btn py-2 px-3" title="Editar Workspace"><i class="fa-solid fa-pencil"></i></button>
+                                <button onclick="deleteWorkspace()" class="btn py-2 px-3" title="Eliminar Workspace"><i class="fa-solid fa-trash"></i></button>
                         </div>
                     </div>
 
@@ -941,85 +940,11 @@
                     <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
                         <div class="flex justify-between items-center border-b pb-2">
                             <h2 class="text-xs font-bold text-slate-800">Equipas do Workspace</h2>
-                            <button onclick="showToast('Criar Equipa')" class="btn"><i class="fa-solid fa-plus"></i> Nova Equipa</button>
+                                <button id="team-create-btn" onclick="createTeam()" class="btn"><i class="fa-solid fa-plus"></i> Nova Equipa</button>
                         </div>
-
-                        <!-- Equipa 1 -->
-                        <div class="p-4 border-l-4 border-l-[#d9480f] border-t border-r border-b border-slate-200 rounded-r-lg space-y-3 bg-white">
-                            <div class="flex justify-between items-center">
-                                <h2 class="font-bold text-xs text-slate-800">Equipa 1</h3>
-                                <div class="flex gap-1">
-                                    <button onclick="showToast('Editar Equipa')" class="btn py-1 px-2 text-[10px]"><i class="fa-solid fa-pencil"></i></button>
-                                    <button onclick="showToast('Eliminar Equipa')" class="btn py-1 px-2 text-[10px]"><i class="fa-solid fa-trash"></i></button>
-                                </div>
+                            <div id="teams-container" class="space-y-3">
+                                <p class="text-xs text-slate-500">A carregar equipas...</p>
                             </div>
-                            
-                            <h4 class="text-[11px] font-bold text-slate-700">Membros e Responsabilidades</h4>
-                            
-                            <div class="overflow-x-auto">
-                                <table class="w-full text-left text-xs">
-                                    <thead>
-                                        <tr class="bg-slate-50 text-[10px] uppercase text-slate-500 border-b">
-                                            <th class="p-2">Membro</th>
-                                            <th class="p-2">Ações</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        <tr class="border-b">
-                                            <td class="p-2 font-medium">João Santos</td>
-                                            <td class="p-2 flex gap-1">
-                                                <button onclick="showToast('Membro transferido')" class="btn py-1 px-2 text-[10px]" title="Transferir"><i class="fa-solid fa-arrow-right-arrow-left"></i></button>
-                                                <button onclick="showToast('Membro removido')" class="btn py-1 px-2 text-[10px]" title="Remover"><i class="fa-solid fa-user-minus"></i></button>
-                                            </td>
-                                        </tr>
-                                        <tr class="border-b">
-                                            <td class="p-2 font-medium">Maria Costa</td>
-                                            <td class="p-2 flex gap-1">
-                                                <button onclick="showToast('Membro transferido')" class="btn py-1 px-2 text-[10px]" title="Transferir"><i class="fa-solid fa-arrow-right-arrow-left"></i></button>
-                                                <button onclick="showToast('Membro removido')" class="btn py-1 px-2 text-[10px]" title="Remover"><i class="fa-solid fa-user-minus"></i></button>
-                                            </td>
-                                        </tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                            
-                            <button onclick="showToast('Adicionar membro')" class="btn py-1.5 px-3 text-[10px] mt-2"><i class="fa-solid fa-user-plus"></i> Adicionar Membro</button>
-                        </div>
-						
-						<!-- Equipa 2 -->
-                        <div class="p-4 border-l-4 border-l-[#d9480f] border-t border-r border-b border-slate-200 rounded-r-lg space-y-3 bg-white">
-                            <div class="flex justify-between items-center">
-                                <h2 class="font-bold text-xs text-slate-800">Equipa 2</h3>
-                                <div class="flex gap-1">
-                                    <button onclick="showToast('Editar Equipa')" class="btn py-1 px-2 text-[10px]"><i class="fa-solid fa-pencil"></i></button>
-                                    <button onclick="showToast('Eliminar Equipa')" class="btn py-1 px-2 text-[10px]"><i class="fa-solid fa-trash"></i></button>
-                                </div>
-                            </div>
-                            
-                            <h4 class="text-[11px] font-bold text-slate-700">Membros e Responsabilidades</h4>
-                            
-                            <div class="overflow-x-auto">
-                                <table class="w-full text-left text-xs">
-                                    <thead>
-                                        <tr class="bg-slate-50 text-[10px] uppercase text-slate-500 border-b">
-                                            <th class="p-2">Membro</th>
-                                            <th class="p-2">Ações</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        <tr class="border-b">
-                                            <td class="p-2 font-medium">Ana Ferreira</td>
-                                            <td class="p-2 flex gap-1">
-                                                <button onclick="showToast('Membro transferido')" class="btn py-1 px-2 text-[10px]" title="Transferir"><i class="fa-solid fa-arrow-right-arrow-left"></i></button>
-                                                <button onclick="showToast('Membro removido')" class="btn py-1 px-2 text-[10px]" title="Remover"><i class="fa-solid fa-user-minus"></i></button>
-                                            </td>
-                                        </tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                            
-                            <button onclick="showToast('Adicionar membro')" class="btn py-1.5 px-3 text-[10px] mt-2"><i class="fa-solid fa-user-plus"></i> Adicionar Membro</button>
-                        </div>
                     </div>
 
                 </section>
