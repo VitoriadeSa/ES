@@ -7,7 +7,10 @@
             token: localStorage.getItem(TOKEN_KEY),
             currentView: 'dashboard',
             currentWorkspace: 'workspace-1',
-            requests: []   // vêm da API (MongoDB)
+            requests: [],   // vêm da API (MongoDB)
+            workspaces: [],
+            teams: [],
+            members: []
         };
 
         // --- LIGAÇÃO À API ---
@@ -84,6 +87,7 @@
             document.getElementById('auth-flow').classList.add('hidden');
             document.getElementById('app-flow').classList.remove('hidden');
             loadRequests();
+            loadWorkspaces();
         }
 
         async function handleLogin(e) {
@@ -175,7 +179,232 @@
 
         function changeWorkspace(wsValue) {
             state.currentWorkspace = wsValue;
-            showToast(`Workspace alterado para ${wsValue}`);
+            localStorage.setItem('nexuseng_workspace', wsValue);
+            document.querySelectorAll('#app-workspace-select, #teams-workspace-select').forEach(select => {
+                if (select) select.value = wsValue;
+            });
+            loadTeams();
+            const workspace = state.workspaces.find(w => w.id === wsValue);
+            showToast(workspace ? `Workspace alterado para ${workspace.nome}` : 'Workspace selecionado');
+        }
+
+        async function loadWorkspaces() {
+            try {
+                state.workspaces = await api('/workspaces');
+                state.members = await api('/workspaces/membros');
+            } catch (err) {
+                showToast(err.message);
+                state.workspaces = [];
+            }
+
+            const options = state.workspaces.map(w =>
+                `<option value="${esc(w.id)}">${esc(w.nome)}</option>`
+            ).join('');
+            ['app-workspace-select', 'teams-workspace-select'].forEach(id => {
+                const select = document.getElementById(id);
+                if (!select) return;
+                select.innerHTML = options || '<option value="">Sem workspaces</option>';
+                const saved = localStorage.getItem('nexuseng_workspace');
+                const selected = state.workspaces.find(w => w.id === saved) ? saved : state.workspaces[0]?.id;
+                if (selected) {
+                    state.currentWorkspace = selected;
+                    select.value = selected;
+                }
+            });
+            if (state.currentWorkspace && state.workspaces.length) {
+                loadTeams();
+            }
+        }
+
+        async function loadTeams() {
+            const container = document.getElementById('teams-container');
+            if (!container || !state.currentWorkspace) return;
+            try {
+                state.teams = await api(`/workspaces/${encodeURIComponent(state.currentWorkspace)}/equipas`);
+                renderTeams();
+            } catch (err) {
+                container.innerHTML = `<p class="text-xs text-red-600">${esc(err.message)}</p>`;
+            }
+        }
+
+        function renderTeams() {
+            const container = document.getElementById('teams-container');
+            if (!container) return;
+            if (!state.teams.length) {
+                container.innerHTML = '<p class="text-xs text-slate-500">Este workspace ainda não tem equipas.</p>';
+                return;
+            }
+            const eGestor = state.currentUser?.role === 'Gestor de Produto';
+            container.innerHTML = state.teams.map(team => `
+                <div class="p-4 border-l-4 border-l-[#d9480f] border border-slate-200 rounded-r-lg space-y-3 bg-white">
+                    <div class="flex justify-between items-center">
+                        <h3 class="font-bold text-xs text-slate-800">${esc(team.nome)}</h3>
+                        ${eGestor ? `
+                        <div class="flex gap-1">
+                            <button onclick="editTeam('${esc(team.id)}')" class="btn py-1 px-2 text-[10px]" title="Editar equipa"><i class="fa-solid fa-pencil"></i></button>
+                            <button onclick="deleteTeam('${esc(team.id)}')" class="btn py-1 px-2 text-[10px]" title="Eliminar equipa"><i class="fa-solid fa-trash"></i></button>
+                        </div>` : ''}
+                    </div>
+                    <div class="space-y-1">
+                        ${team.membros.map(member => `
+                            <div class="flex items-center justify-between border-b border-slate-100 py-1.5 text-xs">
+                                <span>${esc(member.nome)} <span class="text-slate-400">(${esc(member.papel)})</span></span>
+                                ${eGestor ? `
+                                <div class="flex gap-1">
+                                    <button onclick="transferTeamMember('${esc(team.id)}','${esc(member.id)}','${esc(member.nome)}')" class="btn py-1 px-2 text-[10px]" title="Transferir membro"><i class="fa-solid fa-arrow-right-arrow-left"></i></button>
+                                    <button onclick="removeTeamMember('${esc(team.id)}','${esc(member.id)}')" class="btn btn-outline py-1 px-2 text-[10px] text-red-600" title="Remover membro">
+                                        <i class="fa-solid fa-user-minus"></i>
+                                    </button>
+                                </div>` : ''}
+                            </div>
+                        `).join('') || '<p class="text-xs text-slate-400">Sem membros associados.</p>'}
+                    </div>
+                    ${eGestor ? `
+                    <div class="flex gap-2">
+                        <select id="member-${esc(team.id)}" class="p-2 border border-slate-200 rounded-md text-xs flex-1">
+                            ${state.members.map(member => `<option value="${esc(member.id)}">${esc(member.nome)} (${esc(member.email)})</option>`).join('')}
+                        </select>
+                        <button onclick="addTeamMember('${esc(team.id)}')" class="btn py-1.5 px-3 text-[10px]"><i class="fa-solid fa-user-plus"></i> Adicionar</button>
+                    </div>` : ''}
+                </div>
+            `).join('');
+        }
+
+        async function createWorkspace() {
+            const nome = window.prompt('Nome do workspace');
+            if (!nome) return;
+            const descricao = window.prompt('Descrição do workspace') || '';
+            try {
+                await api('/workspaces', { method: 'POST', body: { nome: nome.trim(), descricao: descricao.trim() } });
+                showToast('Workspace criado com sucesso.');
+                await loadWorkspaces();
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        async function editWorkspace() {
+            const workspace = state.workspaces.find(w => w.id === state.currentWorkspace);
+            if (!workspace) return;
+            const nome = window.prompt('Nome do workspace', workspace.nome);
+            if (!nome) return;
+            const descricao = window.prompt('Descrição do workspace', workspace.descricao || '') ?? workspace.descricao;
+            try {
+                await api(`/workspaces/${encodeURIComponent(workspace.id)}`, { method: 'PUT', body: { nome: nome.trim(), descricao } });
+                showToast('Workspace atualizado.');
+                await loadWorkspaces();
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        function deleteWorkspace() {
+            const workspace = state.workspaces.find(w => w.id === state.currentWorkspace);
+            if (!workspace) return;
+            openModal('Eliminar Workspace', `Deseja eliminar "${workspace.nome}" e as suas equipas?`, async () => {
+                try {
+                    await api(`/workspaces/${encodeURIComponent(workspace.id)}`, { method: 'DELETE' });
+                    localStorage.removeItem('nexuseng_workspace');
+                    showToast('Workspace eliminado.');
+                    await loadWorkspaces();
+                } catch (err) {
+                    showToast(err.message);
+                }
+            });
+        }
+
+        async function createTeam() {
+            if (!state.currentWorkspace) return;
+            const nome = window.prompt('Nome da nova equipa');
+            if (!nome) return;
+            try {
+                await api(`/workspaces/${encodeURIComponent(state.currentWorkspace)}/equipas`, {
+                    method: 'POST',
+                    body: { nome: nome.trim() }
+                });
+                showToast('Equipa criada.');
+                await loadTeams();
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        async function editTeam(teamId) {
+            const team = state.teams.find(t => t.id === teamId);
+            if (!team) return;
+            const nome = window.prompt('Nome da equipa', team.nome);
+            if (!nome) return;
+            try {
+                await api(`/workspaces/${encodeURIComponent(state.currentWorkspace)}/equipas/${encodeURIComponent(teamId)}`, {
+                    method: 'PUT',
+                    body: { nome: nome.trim() }
+                });
+                showToast('Equipa atualizada.');
+                await loadTeams();
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        function deleteTeam(teamId) {
+            const team = state.teams.find(t => t.id === teamId);
+            if (!team) return;
+            openModal('Eliminar Equipa', `Deseja eliminar a equipa "${team.nome}"?`, async () => {
+                try {
+                    await api(`/workspaces/${encodeURIComponent(state.currentWorkspace)}/equipas/${encodeURIComponent(teamId)}`, { method: 'DELETE' });
+                    showToast('Equipa eliminada.');
+                    await loadTeams();
+                } catch (err) {
+                    showToast(err.message);
+                }
+            });
+        }
+
+        async function addTeamMember(teamId) {
+            const membroId = document.getElementById(`member-${teamId}`)?.value;
+            if (!membroId) return;
+            try {
+                await api(`/workspaces/${encodeURIComponent(state.currentWorkspace)}/equipas/${encodeURIComponent(teamId)}/membros`, {
+                    method: 'PUT',
+                    body: { acao: 'adicionar', membroId, papel: 'DEVELOPER' }
+                });
+                showToast('Membro associado à equipa.');
+                await loadTeams();
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        async function removeTeamMember(teamId, membroId) {
+            try {
+                await api(`/workspaces/${encodeURIComponent(state.currentWorkspace)}/equipas/${encodeURIComponent(teamId)}/membros/${encodeURIComponent(membroId)}`, {
+                    method: 'DELETE'
+                });
+                showToast('Membro removido da equipa.');
+                await loadTeams();
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        async function transferTeamMember(teamId, membroId, nome) {
+            const destino = state.teams.find(t => t.id !== teamId);
+            if (!destino) {
+                showToast('Não existe outra equipa neste workspace.', 'error');
+                return;
+            }
+            openModal('Transferir Membro', `Transferir ${nome} para "${destino.nome}"?`, async () => {
+                try {
+                    await api(`/workspaces/${encodeURIComponent(state.currentWorkspace)}/equipas/${encodeURIComponent(teamId)}/membros`, {
+                        method: 'PUT',
+                        body: { acao: 'trocar', membroId, equipaDestinoId: destino.id, papel: 'DEVELOPER' }
+                    });
+                    showToast('Membro transferido.');
+                    await loadTeams();
+                } catch (err) {
+                    showToast(err.message);
+                }
+            });
         }
 
         // --- RENDERIZAÇÃO DE DADOS ---
