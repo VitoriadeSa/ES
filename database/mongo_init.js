@@ -67,6 +67,7 @@ colecao('utilizadores', ['nome', 'email', 'passwordHash', 'perfilId'], {
 colecao('workspaces', ['nome'], {
   nome: str,
   descricao: str,
+  criadoPor: oid,
 });
 
 // Software (1 para 1 com Workspace: workspaceId é único)
@@ -82,6 +83,15 @@ colecao('softwares', ['workspaceId', 'nome', 'estado'], {
 colecao('equipas', ['workspaceId', 'nome'], {
   workspaceId: oid,
   nome: str,
+});
+
+colecao('historicos', ['workspaceId', 'entidade', 'acao', 'autor'], {
+  workspaceId: oid,
+  entidade: str,
+  acao: str,
+  autor: oid,
+  conteudoAnterior: { bsonType: 'object' },
+  data: date,
 });
 
 // MembroEquipa (classe de associação entre Utilizador e Equipa)
