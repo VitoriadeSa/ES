@@ -1,0 +1,287 @@
+const { test, expect } = require('@playwright/test');
+
+const BASE_URL = process.env.APP_URL || 'http://localhost:3000';
+
+const gestorUser = {
+  email: 'gestor@nexuseng.pt',
+  role: 'Gestor de Produto'
+};
+
+const membroUser = {
+  email: 'membro@nexuseng.pt',
+  role: 'Membro'
+};
+
+const sampleWorkspaces = [
+  { id: 'ws-alpha', nome: 'Alpha', descricao: 'Workspace principal' },
+  { id: 'ws-beta', nome: 'Beta', descricao: 'Workspace secundário' }
+];
+
+const sampleMembers = [
+  { id: 'm-1', nome: 'João Santos', email: 'joao@nexuseng.pt' },
+  { id: 'm-2', nome: 'Maria Costa', email: 'maria@nexuseng.pt' },
+  { id: 'm-3', nome: 'Ana Ferreira', email: 'ana@nexuseng.pt' }
+];
+
+const sampleTeams = [
+  {
+    id: 'team-1',
+    nome: 'Equipa 1',
+    membros: [
+      { id: 'm-1', nome: 'João Santos', papel: 'DEVELOPER' }
+    ]
+  },
+  {
+    id: 'team-2',
+    nome: 'Equipa 2',
+    membros: []
+  }
+];
+
+async function autenticarComMock(
+  page,
+  user = gestorUser,
+  workspaces = sampleWorkspaces,
+  teamsByWs = { 'ws-alpha': sampleTeams },
+  members = sampleMembers
+) {
+  await page.addInitScript((u) => {
+    localStorage.setItem('nexuseng_token', 'fake-jwt-token-c2');
+    localStorage.setItem('nexuseng_user', JSON.stringify(u));
+  }, user);
+
+  await page.route('**/api/auth/me', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ user })
+    });
+  });
+
+  await page.route('**/api/pedidos', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([])
+    });
+  });
+
+  await page.route('**/api/workspaces/membros', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(members)
+    });
+  });
+
+  await page.route('**/api/workspaces', async (route) => {
+    const method = route.request().method();
+    if (method === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(workspaces)
+      });
+      return;
+    }
+    if (method === 'POST') {
+      const body = route.request().postDataJSON();
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: 'ws-novo', nome: body.nome, descricao: body.descricao || '' })
+      });
+    }
+  });
+
+  await page.route('**/api/workspaces/*/equipas', async (route) => {
+    const url = route.request().url();
+    const match = url.match(/\/api\/workspaces\/([^/]+)\/equipas/);
+    const wsId = match ? decodeURIComponent(match[1]) : 'ws-alpha';
+    const method = route.request().method();
+
+    if (method === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(teamsByWs[wsId] || [])
+      });
+      return;
+    }
+
+    if (method === 'POST') {
+      const body = route.request().postDataJSON();
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: 'team-nova', nome: body.nome, membros: [] })
+      });
+    }
+  });
+
+  await page.route('**/api/workspaces/*/equipas/*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true })
+    });
+  });
+}
+
+test.describe('C2 - Workspaces e Equipas (NexusEng)', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.removeItem('nexuseng_token');
+      localStorage.removeItem('nexuseng_workspace');
+    });
+  });
+
+  test('Carrega workspaces, alterna workspace e exibe equipas', async ({ page }) => {
+    await autenticarComMock(page, gestorUser, sampleWorkspaces, {
+      'ws-alpha': sampleTeams,
+      'ws-beta': [
+        {
+          id: 'team-beta-1',
+          nome: 'Equipa Beta',
+          membros: [{ id: 'm-3', nome: 'Ana Ferreira', papel: 'DEVELOPER' }]
+        }
+      ]
+    });
+
+    await page.goto(`${BASE_URL}/`);
+    await page.click('#nav-teams');
+
+    await expect(page.locator('#page-teams')).toBeVisible();
+    await expect(page.locator('#teams-workspace-select')).toHaveValue('ws-alpha');
+    await expect(page.locator('#teams-container')).toContainText('Equipa 1');
+    await expect(page.locator('#teams-container')).toContainText('João Santos');
+
+    await page.selectOption('#teams-workspace-select', 'ws-beta');
+    await expect(page.locator('#toast-container')).toContainText(/workspace alterado para beta/i);
+    await expect(page.locator('#teams-container')).toContainText('Equipa Beta');
+    await expect(page.locator('#teams-container')).toContainText('Ana Ferreira');
+  });
+
+  test('Exibe estado vazio quando não existem workspaces', async ({ page }) => {
+    await autenticarComMock(page, gestorUser, [], {});
+
+    await page.goto(`${BASE_URL}/`);
+    await page.click('#nav-teams');
+
+    await expect(page.locator('#teams-workspace-select')).toHaveValue('');
+    await expect(page.locator('#teams-workspace-select option')).toHaveText('Sem workspaces');
+  });
+
+  test('Criar workspace com sucesso via prompt e API', async ({ page }) => {
+    let criada = false;
+    await page.addInitScript(() => {
+      localStorage.setItem('nexuseng_token', 'fake-jwt-token-c2');
+    });
+    await page.route('**/api/auth/me', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ user: gestorUser }) });
+    });
+    await page.route('**/api/pedidos', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
+    });
+    await page.route('**/api/workspaces/membros', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(sampleMembers) });
+    });
+    await page.route('**/api/workspaces', async (route) => {
+      if (route.request().method() === 'GET') {
+        const lista = criada
+          ? [...sampleWorkspaces, { id: 'ws-gamma', nome: 'Gamma', descricao: 'Novo workspace' }]
+          : sampleWorkspaces;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(lista) });
+        return;
+      }
+      if (route.request().method() === 'POST') {
+        criada = true;
+        await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ id: 'ws-gamma', nome: 'Gamma' }) });
+      }
+    });
+    await page.route('**/api/workspaces/*/equipas', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
+    });
+
+    const respostasPrompt = ['Gamma', 'Novo workspace'];
+    page.on('dialog', async (dialog) => {
+      const resposta = respostasPrompt.shift() ?? '';
+      await dialog.accept(resposta);
+    });
+
+    await page.goto(`${BASE_URL}/`);
+    await page.click('#nav-teams');
+    await page.click('#workspace-create-btn');
+
+    await expect(page.locator('#toast-container')).toContainText(/workspace criado com sucesso/i);
+    await expect(page.locator('#teams-workspace-select option', { hasText: 'Gamma' })).toHaveCount(1);
+  });
+
+  test('Nome de workspace duplicado exibe erro devolvido pela API', async ({ page }) => {
+    await autenticarComMock(page);
+    await page.route('**/api/workspaces', async (route) => {
+      if (route.request().method() === 'GET') {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(sampleWorkspaces) });
+        return;
+      }
+      if (route.request().method() === 'POST') {
+        await route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Já existe um workspace com esse nome.' })
+        });
+      }
+    });
+
+    const respostasPrompt = ['Alpha', 'Duplicado'];
+    page.on('dialog', async (dialog) => {
+      await dialog.accept(respostasPrompt.shift() ?? '');
+    });
+
+    await page.goto(`${BASE_URL}/`);
+    await page.click('#nav-teams');
+    await page.click('#workspace-create-btn');
+
+    await expect(page.locator('#toast-container')).toContainText(/já existe um workspace com esse nome/i);
+  });
+
+  test('Criar equipa e adicionar membro como Gestor de Produto', async ({ page }) => {
+    await autenticarComMock(page);
+    await page.route('**/api/workspaces/ws-alpha/equipas', async (route) => {
+      if (route.request().method() === 'GET') {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(sampleTeams) });
+        return;
+      }
+      if (route.request().method() === 'POST') {
+        await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ id: 'team-3', nome: 'Equipa 3', membros: [] }) });
+      }
+    });
+    await page.route('**/api/workspaces/ws-alpha/equipas/team-1/membros', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+    });
+
+    page.on('dialog', async (dialog) => {
+      await dialog.accept('Equipa 3');
+    });
+
+    await page.goto(`${BASE_URL}/`);
+    await page.click('#nav-teams');
+    await page.click('#team-create-btn');
+    await expect(page.locator('#toast-container')).toContainText(/equipa criada/i);
+
+    await page.selectOption('#member-team-1', 'm-2');
+    await page.click('#teams-container button:has-text("Adicionar") >> nth=0');
+    await expect(page.locator('#toast-container')).toContainText(/membro associado à equipa/i);
+  });
+
+  test('Utilizador sem papel de Gestor de Produto não vê controlos de gestão de equipas', async ({ page }) => {
+    await autenticarComMock(page, membroUser);
+
+    await page.goto(`${BASE_URL}/`);
+    await page.click('#nav-teams');
+
+    await expect(page.locator('#teams-container')).toContainText('Equipa 1');
+    await expect(page.locator('#teams-container button[title="Eliminar equipa"]')).toHaveCount(0);
+    await expect(page.locator('#teams-container button:has-text("Adicionar")')).toHaveCount(0);
+  });
+});
