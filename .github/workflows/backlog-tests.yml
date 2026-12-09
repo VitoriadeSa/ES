@@ -7,7 +7,7 @@ on:
     branches: [ main, develop ]
 
 jobs:
-  sprints-e2e:
+  backlog-e2e:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -25,5 +25,13 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
 
-      - name: Run C3 Playwright tests
-        run: npx playwright test tests/sprints.spec.js
+      - name: Run C3 Backlog Playwright tests
+        run: npm run test:backlog
+
+      - name: Upload Playwright report
+        uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report-backlog
+          path: playwright-report/
+          retention-days: 30
