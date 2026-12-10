@@ -1,0 +1,284 @@
+const { test, expect } = require('@playwright/test');
+
+const BASE_URL = process.env.APP_URL || 'http://localhost:3000';
+
+const MOCK_USER = {
+  id: 'user-po-1',
+  email: 'po@nexuseng.pt',
+  role: 'Gestor de Produto'
+};
+
+const MOCK_WORKSPACES = [
+  { id: 'workspace-1', nome: 'Workspace 1', descricao: 'Workspace principal', softwareNome: 'NexusEng' }
+];
+
+const MOCK_MEMBERS = [
+  { id: 'user-po-1', nome: 'Tiago Cabral', email: 'po@nexuseng.pt', papel: 'Gestor de Produto' }
+];
+
+const MOCK_SPRINTS = [
+  {
+    id: 'sprint-1',
+    name: 'Sprint 1',
+    startDate: '2026-12-01',
+    endDate: '2026-12-15',
+    state: 'EM_CURSO'
+  }
+];
+
+const MOCK_AVAILABLE_FEATURES = [
+  { id: 'feat-2', title: 'Exportação CSV', hasRequest: false }
+];
+
+const INITIAL_SPRINT_ITEMS = [
+  {
+    id: 'feat-1',
+    title: 'Autenticação SSO',
+    description: 'Login corporativo via SAML/OIDC',
+    state: 'POR_FAZER',
+    request: { id: 'req-1', title: 'Permitir acesso SSO empresarial' },
+    stories: [
+      {
+        id: 'story-1',
+        text: 'Como utilizador, quero autenticar-me com SSO, para aceder com segurança.',
+        featureId: 'feat-1',
+        featureTitle: 'Autenticação SSO',
+        criteria: [
+          { id: 'crit-1', description: 'Dado que estou no login\nQuando clico em SSO\nEntão sou redirecionado ao provedor' }
+        ],
+        implementations: [
+          { id: 'impl-1', url: 'https://github.com/nexuseng/app/pull/101' }
+        ]
+      }
+    ]
+  }
+];
+
+const INITIAL_STORIES = INITIAL_SPRINT_ITEMS[0].stories;
+
+const INITIAL_TRACEABILITY = [
+  {
+    request: 'Permitir acesso SSO empresarial',
+    feature: 'Autenticação SSO',
+    story: 'Como utilizador, quero autenticar-me com SSO, para aceder com segurança.',
+    implementations: [{ id: 'impl-1', url: 'https://github.com/nexuseng/app/pull/101' }]
+  }
+];
+
+async function setupC6Mocks(page) {
+  let sprintItems = JSON.parse(JSON.stringify(INITIAL_SPRINT_ITEMS));
+  let availableFeatures = JSON.parse(JSON.stringify(MOCK_AVAILABLE_FEATURES));
+  let stories = JSON.parse(JSON.stringify(INITIAL_STORIES));
+  let traceability = JSON.parse(JSON.stringify(INITIAL_TRACEABILITY));
+
+  await page.route('**/api/**', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const pathname = url.pathname;
+    const method = request.method();
+
+    const fulfillJson = (data, status = 200) =>
+      route.fulfill({
+        status,
+        contentType: 'application/json',
+        body: JSON.stringify(data)
+      });
+
+    if (pathname === '/api/auth/login' && method === 'POST') {
+      return fulfillJson({ token: 'mock-jwt-token', user: MOCK_USER });
+    }
+    if (pathname === '/api/auth/me' && method === 'GET') {
+      return fulfillJson({ user: MOCK_USER });
+    }
+    if (pathname === '/api/pedidos' && method === 'GET') {
+      return fulfillJson([]);
+    }
+    if (pathname === '/api/workspaces' && method === 'GET') {
+      return fulfillJson(MOCK_WORKSPACES);
+    }
+    if (pathname === '/api/workspaces/membros' && method === 'GET') {
+      return fulfillJson(MOCK_MEMBERS);
+    }
+    if (/^\/api\/workspaces\/[^/]+\/equipas$/.test(pathname) && method === 'GET') {
+      return fulfillJson([]);
+    }
+    if (pathname === '/api/backlog' && method === 'GET') {
+      return fulfillJson({
+        items: [
+          { id: 'feat-1', title: 'Autenticação SSO', state: 'POR_FAZER', position: 0 },
+          { id: 'feat-2', title: 'Exportação CSV', state: 'POR_FAZER', position: 1 }
+        ],
+        options: { requests: [], teams: [], sprints: MOCK_SPRINTS, releases: [] }
+      });
+    }
+    if (pathname === '/api/backlog/history' && method === 'GET') {
+      return fulfillJson([]);
+    }
+
+    if (pathname === '/api/sprints' && method === 'GET') {
+      return fulfillJson({ sprints: MOCK_SPRINTS, availableFeatures });
+    }
+
+    if (/^\/api\/sprints\/[^/]+\/board$/.test(pathname) && method === 'GET') {
+      return fulfillJson({ items: sprintItems, availableFeatures });
+    }
+
+    if (/^\/api\/sprints\/[^/]+\/rastreabilidade$/.test(pathname) && method === 'GET') {
+      return fulfillJson(traceability);
+    }
+
+    if (/^\/api\/sprints\/[^/]+\/items\/[^/]+\/estado$/.test(pathname) && method === 'PUT') {
+      const parts = pathname.split('/');
+      const featureId = parts[5];
+      const body = request.postDataJSON() || {};
+      sprintItems = sprintItems.map((item) =>
+        item.id === featureId ? { ...item, state: body.state } : item
+      );
+      const updated = sprintItems.find((item) => item.id === featureId);
+      return fulfillJson(updated || {});
+    }
+
+    if (pathname === '/api/sprints/user-stories' && method === 'GET') {
+      return fulfillJson({
+        items: stories,
+        features: [
+          { id: 'feat-1', title: 'Autenticação SSO', hasRequest: true },
+          { id: 'feat-2', title: 'Exportação CSV', hasRequest: false }
+        ]
+      });
+    }
+
+    if (pathname === '/api/sprints/user-stories/sugestoes' && method === 'POST') {
+      return fulfillJson({
+        suggestions: [
+          'Como gestor de produto, quero gerar histórias automaticamente a partir do pedido, para acelerar o refinamento.'
+        ]
+      });
+    }
+
+    if (pathname === '/api/sprints/user-stories' && method === 'POST') {
+      const body = request.postDataJSON() || {};
+      const linkedFeature = sprintItems.find((f) => f.id === body.featureId);
+      const newStory = {
+        id: `story-${Date.now()}`,
+        text: body.text,
+        featureId: body.featureId || '',
+        featureTitle: linkedFeature ? linkedFeature.title : '',
+        criteria: (body.criteria || []).map((desc, idx) => ({
+          id: `crit-${Date.now()}-${idx}`,
+          description: desc
+        })),
+        implementations: []
+      };
+      stories = [...stories, newStory];
+      if (linkedFeature) {
+        linkedFeature.stories = [...(linkedFeature.stories || []), newStory];
+        traceability = [
+          ...traceability,
+          {
+            request: linkedFeature.request?.title || 'Sem pedido associado',
+            feature: linkedFeature.title,
+            story: newStory.text,
+            implementations: []
+          }
+        ];
+      }
+      return fulfillJson(newStory, 201);
+    }
+
+    if (/^\/api\/sprints\/user-stories\/[^/]+$/.test(pathname) && method === 'PUT') {
+      const storyId = pathname.split('/').pop();
+      const body = request.postDataJSON() || {};
+      stories = stories.map((s) =>
+        s.id === storyId
+          ? {
+              ...s,
+              text: body.text ?? s.text,
+              featureId: body.featureId ?? s.featureId,
+              criteria: Array.isArray(body.criteria)
+                ? body.criteria.map((desc, idx) => ({
+                    id: s.criteria[idx]?.id || `crit-${Date.now()}-${idx}`,
+                    description: desc
+                  }))
+                : s.criteria
+            }
+          : s
+      );
+      const updated = stories.find((s) => s.id === storyId);
+      return fulfillJson(updated || {});
+    }
+
+    if (/^\/api\/sprints\/user-stories\/[^/]+\/implementations$/.test(pathname) && method === 'POST') {
+      const parts = pathname.split('/');
+      const storyId = parts[4];
+      const body = request.postDataJSON() || {};
+      const newImpl = { id: `impl-${Date.now()}`, url: body.url };
+      stories = stories.map((s) =>
+        s.id === storyId
+          ? { ...s, implementations: [...(s.implementations || []), newImpl] }
+          : s
+      );
+      return fulfillJson(newImpl, 201);
+    }
+
+    return fulfillJson({ ok: true });
+  });
+}
+
+async function loginAndOpenSprints(page) {
+  await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+  await page.fill('#login-email', MOCK_USER.email);
+  await page.fill('#login-password', 'teste123');
+  await page.click('#view-login button[type="submit"]');
+  await expect(page.locator('#app-flow')).toBeVisible();
+  await page.click('#nav-sprints');
+  await expect(page.locator('#page-sprints')).toBeVisible();
+  await expect(page.locator('#sprint-board')).toContainText('Autenticação SSO');
+}
+
+test.describe('C6 - Engenharia de Requisitos de um Workspace', () => {
+  test('C6-US-01: Consultar Sprint Backlogs e selecionar sprint', async ({ page }) => {
+    await setupC6Mocks(page);
+    await loginAndOpenSprints(page);
+    await expect(page.locator('#sprint-select')).toHaveValue('sprint-1');
+    await expect(page.locator('#sprint-summary')).toContainText('Sprint 1');
+  });
+
+  test('C6-US-02: Atualizar estado de funcionalidade no Sprint Board', async ({ page }) => {
+    await setupC6Mocks(page);
+    await loginAndOpenSprints(page);
+    await page.selectOption('#sprint-state-feat-1', 'EM_DESENVOLVIMENTO');
+    await expect(page.locator('#sprint-state-feat-1')).toHaveValue('EM_DESENVOLVIMENTO');
+  });
+
+  test('C6-US-03: Gerar sugestao de User Story com IA e guardar', async ({ page }) => {
+    await setupC6Mocks(page);
+    await loginAndOpenSprints(page);
+    await page.click('#user-story-create-btn');
+    await expect(page.locator('#sprint-story-modal')).toBeVisible();
+    await page.selectOption('#sprint-story-feature-select', 'feat-1');
+    await page.click('#sprint-story-generate-btn');
+    await expect(page.locator('#sprint-story-text')).toHaveValue(/gerar histórias automaticamente/i);
+    await page.click('#sprint-story-form button[type="submit"]');
+    await expect(page.locator('#workspace-user-stories')).toContainText('gerar histórias automaticamente');
+  });
+
+  test('C6-US-04: Consultar rastreabilidade da sprint', async ({ page }) => {
+    await setupC6Mocks(page);
+    await loginAndOpenSprints(page);
+    await expect(page.locator('#sprint-traceability-body')).toContainText('Permitir acesso SSO empresarial');
+    await expect(page.locator('#sprint-traceability-body')).toContainText('Autenticação SSO');
+    await expect(page.locator('#sprint-traceability-body')).toContainText('https://github.com/nexuseng/app/pull/101');
+  });
+
+  test('C6-US-05: Criar criterio de aceitacao e guardar na User Story', async ({ page }) => {
+    await setupC6Mocks(page);
+    await loginAndOpenSprints(page);
+    const criteriaBox = page.locator('#workspace-story-criteria-story-1');
+    await expect(criteriaBox).toBeVisible();
+    const currentVal = await criteriaBox.inputValue();
+    await criteriaBox.fill(`${currentVal}\n---\nDado que o SSO falha\nQuando tento entrar\nEntão vejo mensagem de erro`);
+    await page.locator('#workspace-user-stories article').first().getByRole('button', { name: 'Guardar história e critérios' }).click();
+    await expect(page.locator('#workspace-user-stories')).toContainText('2 critérios');
+  });
+});
