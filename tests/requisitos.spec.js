@@ -241,7 +241,7 @@ test.describe('C6 - Engenharia de Requisitos de um Workspace', () => {
     await setupC6Mocks(page);
     await loginAndOpenSprints(page);
     await expect(page.locator('#sprint-select')).toHaveValue('sprint-1');
-    await expect(page.locator('#sprint-summary')).toContainText('Sprint 1');
+    await expect(page.locator('#sprint-summary')).toContainText('2026-12-01 – 2026-12-15 · Em curso');
   });
 
   test('C6-US-02: Atualizar estado de funcionalidade no Sprint Board', async ({ page }) => {
