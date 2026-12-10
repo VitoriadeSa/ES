@@ -10,7 +10,8 @@
     "check": "node --check script.js && npm --prefix server run check",
     "test:auth": "playwright test tests/auth.spec.js",
     "test:workspace": "playwright test tests/workspace.spec.js",
-    "test:backlog": "playwright test tests/backlog.spec.js"
+    "test:backlog": "playwright test tests/backlog.spec.js",
+    "test:c6": "playwright test tests/requisitos.spec.js"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0",
