@@ -269,6 +269,8 @@ const funcionalidadeSchema = new Schema(
     dependencias: [{ type: ObjectId, ref: 'Funcionalidade' }],
     releaseId: { type: ObjectId, ref: 'Release' }, // opcional (0..1)
     sprintId: { type: ObjectId, ref: 'Sprint' }, // sprint atual (opcional)
+    dataInicioReal: Date,
+    dataConclusao: Date,
     estadoSprint: {
       type: String,
       enum: ['POR_FAZER', 'EM_DESENVOLVIMENTO', 'EM_TESTES', 'CONCLUIDO'],
