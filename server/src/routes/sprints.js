@@ -13,7 +13,7 @@ const {
   UserStory,
 } = require('../models');
 const { GESTOR, autenticar, exigirPerfil } = require('../auth');
-const { registarAlteracao } = require('../servicos');
+const { registarAlteracao, atualizarCicloFuncionalidade } = require('../servicos');
 
 const router = express.Router();
 const ESTADOS_SPRINT = ['PLANEADA', 'EM_CURSO', 'CONCLUIDA'];
@@ -756,7 +756,7 @@ router.put('/:sprintId/items/:featureId/estado', autenticar, exigirPerfil(GESTOR
       ? await Funcionalidade.findOne({ _id: req.params.featureId, backlogId: backlog._id, sprintId: sprint._id })
       : null;
     if (!item) return res.status(404).json({ error: 'Funcionalidade não encontrada nesta sprint.' });
-    item.estadoSprint = req.body.state;
+    atualizarCicloFuncionalidade(item, 'estadoSprint', req.body.state);
     await item.save();
     await registarAlteracao(context.workspace._id, req.utilizador.id, 'Funcionalidade', 'atualizar estado', `"${item.titulo}" passou para "${req.body.state}" na sprint "${sprint.nome}"`);
     res.json({ id: String(item._id), state: item.estadoSprint });
