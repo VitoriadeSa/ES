@@ -28,6 +28,7 @@ app.use('/api/workspaces', require('./routes/workspaces'));
 app.use('/api/backlog', require('./routes/backlog'));
 app.use('/api/sprints', require('./routes/sprints'));
 app.use('/api/pedidos', require('./routes/pedidos'));
+app.use('/api/notificacoes', require('./routes/notificacoes'));
 
 // Front-end servido pelo próprio servidor: só estes ficheiros (nunca a pasta
 // inteira, para não expor o server/.env nem o código do servidor).
