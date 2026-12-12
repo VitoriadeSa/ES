@@ -15,7 +15,7 @@ const {
   UserStory,
 } = require('../models');
 const { GESTOR, autenticar, exigirPerfil } = require('../auth');
-const { registarAlteracao } = require('../servicos');
+const { registarAlteracao, atualizarCicloFuncionalidade } = require('../servicos');
 
 const router = express.Router();
 const ESTADOS = ['POR_FAZER', 'EM_PROGRESSO', 'FEITO'];
@@ -261,7 +261,15 @@ router.post('/', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
     const dados = await dadosFuncionalidade(req, backlog, null, software);
     if (dados.error) return res.status(400).json({ error: dados.error });
     const posicao = await Funcionalidade.countDocuments({ backlogId: backlog._id });
-    const item = await Funcionalidade.create({ ...dados.value, backlogId: backlog._id, posicao });
+    const agora = new Date();
+    const comecou = dados.value.estado === 'EM_PROGRESSO' || dados.value.estado === 'FEITO';
+    const item = await Funcionalidade.create({
+      ...dados.value,
+      backlogId: backlog._id,
+      posicao,
+      dataInicioReal: comecou ? agora : undefined,
+      dataConclusao: dados.value.estado === 'FEITO' ? agora : undefined,
+    });
 
     await registarAlteracao(
       software.workspaceId,
@@ -338,7 +346,11 @@ router.put('/:id', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
     if (dados.error) return res.status(400).json({ error: dados.error });
     const tituloAnterior = item.titulo;
     const sprintAnterior = item.sprintId ? String(item.sprintId) : '';
-    Object.assign(item, dados.value);
+    const estadoNovo = dados.value.estado;
+    const restantes = { ...dados.value };
+    delete restantes.estado;
+    Object.assign(item, restantes);
+    atualizarCicloFuncionalidade(item, 'estado', estadoNovo);
     await item.save();
     const sprintAtual = item.sprintId ? String(item.sprintId) : '';
     if (sprintAnterior && sprintAnterior !== sprintAtual) {
