@@ -49,3 +49,31 @@ ES/
 * Bernardete Coelho
 * Ricardo Jorge
 * Tiago Cabral
+
+## C4 — Gestão de Pedidos de Funcionalidades (API)
+
+Todas as rotas exigem `Authorization: Bearer <token>`.
+
+| Rota | Quem | Descrição |
+| --- | --- | --- |
+| `POST /api/pedidos` | qualquer utilizador | Cria pedido (`title`, `description`, `tags[]`). 409 se o título já existir. |
+| `GET /api/pedidos?q=&status=&tag=&mine=true` | qualquer utilizador | Lista/pesquisa/filtra (filtros combinam-se; `status` = `PENDING`/`APPROVED`/`REJECTED`). |
+| `GET /api/pedidos/:id` | qualquer utilizador | Consulta um pedido com o histórico de versões. |
+| `PUT /api/pedidos/:id` | autor (só se Pendente) ou Gestor | Edita título/descrição/etiquetas e cria uma nova versão. |
+| `DELETE /api/pedidos/:id` | autor (só se Pendente) ou Gestor | Elimina o pedido. |
+| `GET /api/pedidos/etiquetas` | qualquer utilizador | Etiquetas existentes e nº de pedidos que as usam. |
+| `PUT /api/pedidos/:id/etiquetas` | autor ou Gestor | Substitui as etiquetas (`tags[]`; lista vazia remove todas). |
+| `PATCH /api/pedidos/:id/estado` | Gestor de Produto | `APPROVED` ou `REJECTED`, só a partir de Pendente (409 caso contrário). Ao aprovar cria uma funcionalidade no Product Backlog. |
+
+Testes: `npm test` (servidor, regras puras) e `npm run check`.
+
+## C5 — Priorização (API)
+
+| Rota | Quem | Descrição |
+| --- | --- | --- |
+| `POST /api/pedidos/:id/votos` `{ type: 'up' \| 'down' }` | utilizador que pertence a uma equipa (ou Gestor) | Vota num pedido **pendente de outro utilizador**. Repetir o mesmo voto retira-o; o outro tipo substitui-o. |
+| `DELETE /api/pedidos/:id/votos` | quem votou | Retira o voto (só em pedidos pendentes). |
+| `POST /api/pedidos/sugestoes` | Gestor de Produto | Pede ao Ollama uma prioridade (1 a 5) e uma justificação para cada pedido pendente, com base nos votos, comentários e restantes dados. Guarda-a em `sugestoesIA` (últimas 5) e `GET /api/pedidos` passa a devolver `aiSuggestion`. |
+
+Erros: 403 (próprio pedido / sem equipa), 409 (pedido já decidido / sem pendentes), 502-504 (Ollama indisponível ou resposta inválida). O pedido devolve ainda `myVote` e `canVote`.
+A IA usa as variáveis `OLLAMA_URL` e `OLLAMA_MODEL` (as mesmas das User Stories).

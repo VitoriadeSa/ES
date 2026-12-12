@@ -6,6 +6,9 @@ const ESTADO_DB_PARA_API = Object.fromEntries(
   Object.entries(ESTADO_API_PARA_DB).map(([api, db]) => [db, api])
 );
 const TIPO_VOTO_API_PARA_DB = { up: 'A_FAVOR', down: 'CONTRA' };
+const TIPO_VOTO_DB_PARA_API = Object.fromEntries(
+  Object.entries(TIPO_VOTO_API_PARA_DB).map(([api, db]) => [db, api])
+);
 
 // Identificador curto para mostrar no ecrã, por exemplo "#3F2A"
 function refFromId(id) {
@@ -35,18 +38,47 @@ function toComentarioDTO(comentario, autorNome, mencionados = []) {
   };
 }
 
-function toPedidoDTO(pedido, { tag = '', upvotes = 0, downvotes = 0, comentarios = [] } = {}) {
+// Última sugestão de prioridade gerada pela IA (C5-US-01), ou null
+function ultimaSugestao(pedido) {
+  const lista = pedido.sugestoesIA || [];
+  const s = lista[lista.length - 1];
+  if (!s) return null;
+  return { priority: s.prioridadeRecomendada, justification: s.justificacao || '', generatedAt: s.dataGeracao };
+}
+
+function toPedidoDTO(
+  pedido,
+  { tags = [], upvotes = 0, downvotes = 0, comentarios = [], autorNome = '', permissoes = {}, meuVoto = null, podeVotar = false, motivoVoto = '' } = {}
+) {
   return {
     id: String(pedido._id),
     ref: refFromId(pedido._id),
     title: pedido.titulo,
-    tag,
+    tag: tags[0] || '', // compatibilidade: primeira etiqueta
+    tags,
     description: pedido.descricao || '',
     status: ESTADO_DB_PARA_API[pedido.estado] || pedido.estado,
+    authorId: String(pedido.autorId),
+    author: autorNome,
+    createdAt: pedido.dataCriacao,
+    versions: (pedido.versoes || []).map((v) => ({
+      number: v.numero,
+      title: v.titulo,
+      description: v.descricao || '',
+      date: v.data,
+    })),
     votes: upvotes,
     upvotes,
     downvotes,
     comments: comentarios,
+    myVote: meuVoto ? TIPO_VOTO_DB_PARA_API[meuVoto] || null : null,
+    canVote: !!podeVotar,
+    voteReason: podeVotar ? '' : motivoVoto,
+    aiSuggestion: ultimaSugestao(pedido),
+    canEdit: !!permissoes.podeEditar,
+    canDelete: !!permissoes.podeEliminar,
+    canTag: !!permissoes.podeEtiquetar,
+    canDecide: !!permissoes.podeDecidir,
   };
 }
 

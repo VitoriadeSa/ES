@@ -99,6 +99,38 @@
         </form>
     </div>
 
+    <!-- Modal: editar pedido (C4-US-02) -->
+    <div id="edit-request-modal" class="modal-overlay fixed inset-0 z-50 hidden flex items-center justify-center p-4">
+        <form onsubmit="saveEditRequest(event)" class="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div class="flex justify-between items-center border-b border-slate-100 pb-3">
+                <h3 class="font-bold text-slate-800 text-base">Editar Pedido</h3>
+                <button type="button" onclick="closeEditRequest()" class="text-slate-400 hover:text-slate-600 transition">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+            <input type="hidden" id="edit-req-id">
+            <div class="space-y-1">
+                <label for="edit-req-title" class="block text-xs font-semibold text-slate-700">Título do Pedido</label>
+                <input type="text" id="edit-req-title" required maxlength="150" class="w-full p-2.5 border border-slate-200 rounded-md text-xs outline-none focus:border-orange-500 transition">
+            </div>
+            <div class="space-y-1">
+                <label for="edit-req-tags" class="block text-xs font-semibold text-slate-700">Etiquetas</label>
+                <input type="text" id="edit-req-tags" list="tag-options" placeholder="Separe por vírgulas (máx. 5)" class="w-full p-2.5 border border-slate-200 rounded-md text-xs outline-none focus:border-orange-500 transition">
+            </div>
+            <div class="space-y-1">
+                <label for="edit-req-desc" class="block text-xs font-semibold text-slate-700">Descrição Detalhada</label>
+                <textarea id="edit-req-desc" required rows="4" class="w-full p-2.5 border border-slate-200 rounded-md text-xs outline-none focus:border-orange-500 transition"></textarea>
+            </div>
+            <p class="text-[10px] text-slate-400">Cada gravação cria uma nova versão do pedido.</p>
+            <div class="flex justify-end gap-3">
+                <button type="button" onclick="closeEditRequest()" class="btn btn-outline">Cancelar</button>
+                <button type="submit" class="btn">Guardar</button>
+            </div>
+        </form>
+    </div>
+
+    <datalist id="tag-options"></datalist>
+
     <!-- ========================================================================= -->
     <!-- 1. FLUXO DE AUTENTICAÇÃO TELA CHEIA (100vw / 100vh - LOGIN E REGISTO) -->
     <!-- ========================================================================= -->
@@ -349,26 +381,39 @@
 
                 <!-- ================= 4. PÁGINA: LISTA DE PEDIDOS ================= -->
                 <section id="page-requests-list" class="view-panel hidden space-y-6">
-                    
+
+                    <!-- Pesquisa e filtros (C4-US-03) -->
+                    <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-2">
+                        <i class="fa fa-filter text-xs text-slate-400"></i>
+                        <input id="filter-q" type="search" oninput="onSearchInput(this.value)" placeholder="Pesquisar por título ou descrição..." class="flex-1 min-w-[180px] text-xs p-1.5 border border-slate-200 rounded-md outline-none focus:border-orange-500 bg-white">
+                        <select id="filter-status" onchange="setFilter('status', this.value)" class="text-xs p-1.5 border border-slate-200 rounded-md outline-none bg-white">
+                            <option value="">Todos os estados</option>
+                            <option value="PENDING">Pendente</option>
+                            <option value="APPROVED">Aprovado</option>
+                            <option value="REJECTED">Rejeitado</option>
+                        </select>
+                        <select id="filter-tag" onchange="setFilter('tag', this.value)" class="text-xs p-1.5 border border-slate-200 rounded-md outline-none bg-white">
+                            <option value="">Todas as etiquetas</option>
+                        </select>
+                        <label class="flex items-center gap-1 text-xs text-slate-600">
+                            <input type="checkbox" id="filter-mine" onchange="setFilter('mine', this.checked)"> Só os meus
+                        </label>
+                        <button onclick="clearFilters()" class="btn btn-outline py-1 px-2.5 text-[10px]">Limpar</button>
+                    </div>
+
                     <!-- Card Pedidos Pendentes -->
                     <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
                         <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-100 pb-3">
                             <h2 class="text-xs font-bold text-slate-800">Pedidos Pendentes</h2>
-                            <div class="flex items-center gap-2">
-                                <i class="fa fa-filter text-xs text-slate-400"></i>
-                                <select onchange="filterRequestsTable(this.value)" class="text-xs p-1.5 border border-slate-200 rounded-md outline-none bg-white">
-                                    <option value="ALL">Filtrar etiqueta...</option>
-                                    <option value="Segurança">Segurança</option>
-                                    <option value="User Story">User Stories</option>
-                                    <option value="Relatórios">Relatórios</option>
-                                </select>
-                            </div>
+                            <button id="btn-ai-suggest" onclick="requestAiSuggestions()" class="btn py-1 px-3 text-[10px] hidden">
+                                <i class="fa-solid fa-wand-magic-sparkles"></i> Pedir sugestão de prioridade à IA
+                            </button>
                         </div>
 
                         <!-- IA Suggestion Banner -->
-                        <div class="border border-orange-500 bg-[#ff7700] text-white p-3 rounded-md text-xs font-medium shadow-sm">
-                            <strong>[ Sugestão da IA ]:</strong><br>
-                            O pedido #FT-Y tem alta prioridade recomendada devido ao número de votos.
+                        <div id="ai-suggestion-banner" class="border border-orange-500 bg-[#ff7700] text-white p-3 rounded-md text-xs font-medium shadow-sm">
+                            <strong>[ Sugestão da IA ]:</strong>
+                            <div id="ai-suggestion-content" class="mt-1 space-y-0.5"></div>
                         </div>
 
                         <div class="overflow-x-auto">
@@ -377,11 +422,11 @@
                                     <tr class="border-b-2 border-slate-200 bg-slate-50 text-slate-500 uppercase text-[10px]">
                                         <th class="p-2.5">ID</th>
                                         <th class="p-2.5">Título</th>
-                                        <th class="p-2.5">Etiqueta</th>
+                                        <th class="p-2.5">Etiquetas</th>
                                         <th class="p-2.5">Votos</th>
-                                        <th class="p-2.5">Aprovar</th>
-                                        <th class="p-2.5">Rejeitar</th>
-                                        <th class="p-2.5">Eliminar</th>
+                                        <th class="p-2.5">Autor</th>
+                                        <th class="p-2.5">Estado</th>
+                                        <th class="p-2.5">Ações</th>
                                     </tr>
                                 </thead>
                                 <tbody id="table-pending-body">
@@ -402,11 +447,11 @@
                                     <tr class="border-b-2 border-slate-200 bg-slate-50 text-slate-500 uppercase text-[10px]">
                                         <th class="p-2.5">ID</th>
                                         <th class="p-2.5">Título</th>
-                                        <th class="p-2.5">Etiqueta</th>
+                                        <th class="p-2.5">Etiquetas</th>
                                         <th class="p-2.5">Votos</th>
+                                        <th class="p-2.5">Autor</th>
                                         <th class="p-2.5">Estado</th>
-                                        <th class="p-2.5">Editar</th>
-                                        <th class="p-2.5">Eliminar</th>
+                                        <th class="p-2.5">Ações</th>
                                     </tr>
                                 </thead>
                                 <tbody id="table-approved-body">
@@ -427,11 +472,11 @@
                                     <tr class="border-b-2 border-slate-200 bg-slate-50 text-slate-500 uppercase text-[10px]">
                                         <th class="p-2.5">ID</th>
                                         <th class="p-2.5">Título</th>
-                                        <th class="p-2.5">Etiqueta</th>
+                                        <th class="p-2.5">Etiquetas</th>
                                         <th class="p-2.5">Votos</th>
+                                        <th class="p-2.5">Autor</th>
                                         <th class="p-2.5">Estado</th>
-                                        <th class="p-2.5">Editar</th>
-                                        <th class="p-2.5">Eliminar</th>
+                                        <th class="p-2.5">Ações</th>
                                     </tr>
                                 </thead>
                                 <tbody id="table-rejected-body">
@@ -450,13 +495,14 @@
                             <i class="fa-solid fa-plus"></i> NOVO PEDIDO
                         </button>
                         <div class="flex gap-2">
-                            <select class="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 bg-white">
-                                <option>Todas as Tags</option>
-                                <option>Segurança</option>
+                            <select id="voting-filter-tag" onchange="setFilter('tag', this.value)" class="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 bg-white">
+                                <option value="">Todas as Etiquetas</option>
                             </select>
-                            <select class="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 bg-white">
-                                <option>Todos os Estados</option>
-                                <option>Aprovado</option>
+                            <select id="voting-filter-status" onchange="setFilter('status', this.value)" class="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 bg-white">
+                                <option value="">Todos os Estados</option>
+                                <option value="PENDING">Pendente</option>
+                                <option value="APPROVED">Aprovado</option>
+                                <option value="REJECTED">Rejeitado</option>
                             </select>
                         </div>
                     </div>
@@ -481,13 +527,8 @@
                             </div>
                             
                             <div class="space-y-1">
-                                <label class="block text-xs font-semibold text-slate-700">Etiqueta</label>
-                                <select id="req-tag" class="w-full p-2.5 border border-slate-200 rounded-md text-xs outline-none focus:border-orange-500 transition bg-white">
-                                    <option value="Segurança">Segurança</option>
-                                    <option value="Relatórios">Relatórios</option>
-                                    <option value="Integração">Integração</option>
-                                    <option value="User Story">User Story</option>
-                                </select>
+                                <label class="block text-xs font-semibold text-slate-700">Etiquetas</label>
+<input type="text" id="req-tag" list="tag-options" placeholder="Ex: Segurança, API (separe por vírgulas, máx. 5)" class="w-full p-2.5 border border-slate-200 rounded-md text-xs outline-none focus:border-orange-500 transition">
                             </div>
 
                             <div class="space-y-1">

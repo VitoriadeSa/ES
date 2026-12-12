@@ -1,5 +1,4 @@
-
-        const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
+const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         const TOKEN_KEY = 'nexuseng_token';
 
         const state = {
@@ -7,7 +6,9 @@
             token: localStorage.getItem(TOKEN_KEY),
             currentView: 'dashboard',
             currentWorkspace: 'workspace-1',
-            requests: [],   // vêm da API (MongoDB)
+            requests: [],   // vêm da API (MongoDB), já filtrados pelo servidor
+            tags: [],       // etiquetas existentes
+            filters: { q: '', status: '', tag: '', mine: false },
             workspaces: [],
             teams: [],
             members: [],
@@ -60,9 +61,21 @@
             return dados;
         }
 
+        // Sem filtros chama-se só /pedidos (sem query string)
+        function requestsQuery() {
+            const f = state.filters;
+            const params = new URLSearchParams();
+            if (f.q.trim()) params.set('q', f.q.trim());
+            if (f.status) params.set('status', f.status);
+            if (f.tag) params.set('tag', f.tag);
+            if (f.mine) params.set('mine', 'true');
+            const qs = params.toString();
+            return qs ? `?${qs}` : '';
+        }
+
         async function loadRequests() {
             try {
-                state.requests = await api('/pedidos');
+                state.requests = await api(`/pedidos${requestsQuery()}`);
             } catch (err) {
                 showToast(err.message);
                 state.requests = [];
@@ -1390,6 +1403,58 @@
             });
         }
 
+        async function loadTags() {
+            try {
+                state.tags = await api('/pedidos/etiquetas');
+            } catch {
+                state.tags = [];
+            }
+            const options = state.tags.map(t => `<option value="${esc(t.nome)}">${esc(t.nome)}</option>`).join('');
+            [['filter-tag', 'Todas as etiquetas'], ['voting-filter-tag', 'Todas as Etiquetas']].forEach(([id, vazio]) => {
+                const select = document.getElementById(id);
+                if (!select) return;
+                select.innerHTML = `<option value="">${vazio}</option>${options}`;
+                // se a etiqueta filtrada deixou de existir, o filtro cai
+                if (state.filters.tag && !state.tags.some(t => t.nome === state.filters.tag)) state.filters.tag = '';
+                select.value = state.filters.tag;
+            });
+            const lista = document.getElementById('tag-options');
+            if (lista) lista.innerHTML = state.tags.map(t => `<option value="${esc(t.nome)}"></option>`).join('');
+        }
+
+        // --- PESQUISA E FILTRAGEM (C4-US-03) ---
+
+        function syncFilterControls() {
+            const f = state.filters;
+            const set = (id, valor) => { const el = document.getElementById(id); if (el) el.value = valor; };
+            set('filter-q', f.q);
+            set('filter-status', f.status);
+            set('filter-tag', f.tag);
+            set('voting-filter-status', f.status);
+            set('voting-filter-tag', f.tag);
+            const mine = document.getElementById('filter-mine');
+            if (mine) mine.checked = f.mine;
+        }
+
+        function setFilter(chave, valor) {
+            state.filters[chave] = valor;
+            syncFilterControls();
+            return loadRequests();
+        }
+
+        let searchTimer = null;
+        function onSearchInput(valor) {
+            state.filters.q = valor;
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(loadRequests, 300);
+        }
+
+        function clearFilters() {
+            state.filters = { q: '', status: '', tag: '', mine: false };
+            syncFilterControls();
+            return loadRequests();
+        }
+
         // --- NAVEGAÇÃO DE AUTENTICAÇÃO ---
 
         function toggleAuthView(view) {
@@ -1425,6 +1490,7 @@
             document.getElementById('auth-flow').classList.add('hidden');
             document.getElementById('app-flow').classList.remove('hidden');
             loadRequests();
+            loadTags();
             loadWorkspaces();
             loadNotifications();
         }
@@ -1466,6 +1532,8 @@
                 state.currentUser = null;
                 state.token = null;
                 state.requests = [];
+                state.filters = { q: '', status: '', tag: '', mine: false };
+                syncFilterControls();
                 localStorage.removeItem(TOKEN_KEY);
                 document.getElementById('app-flow').classList.add('hidden');
                 document.getElementById('auth-flow').classList.remove('hidden');
@@ -1814,114 +1882,234 @@
 
         // --- RENDERIZAÇÃO DE DADOS ---
 
-        function renderRequestsTables(filterTag = 'ALL') {
-            const pendingBody = document.getElementById('table-pending-body');
-            const approvedBody = document.getElementById('table-approved-body');
-            const rejectedBody = document.getElementById('table-rejected-body');
+        const STATUS_LABEL = { PENDING: 'Pendente', APPROVED: 'Aprovado', REJECTED: 'Rejeitado' };
+        const STATUS_CLASS = {
+            PENDING: 'bg-amber-100 text-amber-700',
+            APPROVED: 'bg-green-100 text-green-700',
+            REJECTED: 'bg-red-100 text-red-700'
+        };
 
-            if (!pendingBody) return;
+        function renderTagChips(req) {
+            if (!req.tags || !req.tags.length) return '<span class="text-slate-300">—</span>';
+            return req.tags.map(t => `<span class="tag mr-1">${esc(t)}</span>`).join('');
+        }
 
-            pendingBody.innerHTML = '';
-            approvedBody.innerHTML = '';
-            rejectedBody.innerHTML = '';
+        // Os botões só aparecem se o servidor disser que o utilizador pode usá-los
+        function renderRequestActions(req, index) {
+            const botoes = [];
+            if (req.canDecide) {
+                botoes.push(`<button onclick="updateRequestStatus(${index}, 'APPROVED')" class="btn py-1 px-2 text-[10px]" title="Aprovar"><i class="fas fa-check"></i></button>`);
+                botoes.push(`<button onclick="updateRequestStatus(${index}, 'REJECTED')" class="btn btn-outline py-1 px-2 text-[10px]" title="Rejeitar"><i class="fas fa-times"></i></button>`);
+            }
+            if (req.canEdit) {
+                botoes.push(`<button onclick="openEditRequest(${index})" class="btn btn-outline py-1 px-2 text-[10px]" title="Editar pedido"><i class="fas fa-pencil"></i></button>`);
+            }
+            // Se o lápis aparece, as etiquetas já se alteram no modal de edição; este botão
+            // só serve quando o pedido já não é editável (aprovado/rejeitado) mas ainda se pode etiquetar
+            if (req.canTag && !req.canEdit) {
+                botoes.push(`<button onclick="editRequestTags(${index})" class="btn btn-outline py-1 px-2 text-[10px]" title="Alterar etiquetas"><i class="fas fa-tags"></i></button>`);
+            }
+            if (req.canDelete) {
+                botoes.push(`<button onclick="deleteRequest(${index})" class="btn btn-outline py-1 px-2 text-[10px] text-red-600" title="Eliminar pedido"><i class="fas fa-trash"></i></button>`);
+            }
+            return botoes.length ? `<div class="flex gap-1 flex-wrap">${botoes.join('')}</div>` : '<span class="text-slate-300">—</span>';
+        }
 
-            const eGestor = state.currentUser && state.currentUser.role === 'Gestor de Produto';
+        // --- SUGESTÕES DE PRIORIDADE POR IA (C5-US-01) ---
+
+        function aiPriorityLabel(priority) {
+            return priority >= 4 ? 'Alta' : priority === 3 ? 'Média' : 'Baixa';
+        }
+
+        function renderAiBadge(req) {
+            if (!req.aiSuggestion) return '';
+            const s = req.aiSuggestion;
+            return `<span class="tag bg-orange-100 text-orange-700" title="${esc(s.justification)}"><i class="fa-solid fa-wand-magic-sparkles"></i> IA: ${s.priority}/5</span>`;
+        }
+
+        // Mostra as 3 sugestões mais prioritárias entre os pedidos pendentes visíveis
+        function renderAiBanner() {
+            const content = document.getElementById('ai-suggestion-content');
+            const button = document.getElementById('btn-ai-suggest');
+            if (!content) return;
+            const eGestor = state.currentUser?.role === 'Gestor de Produto';
+            if (button) button.classList.toggle('hidden', !eGestor);
+
+            const comSugestao = state.requests
+                .filter(r => r.status === 'PENDING' && r.aiSuggestion)
+                .sort((a, b) => b.aiSuggestion.priority - a.aiSuggestion.priority)
+                .slice(0, 3);
+            if (!comSugestao.length) {
+                content.textContent = eGestor
+                    ? 'Ainda não há sugestões. Use o botão acima para pedir à IA uma prioridade para os pedidos pendentes.'
+                    : 'Ainda não há sugestões de prioridade para os pedidos pendentes.';
+                return;
+            }
+            content.innerHTML = comSugestao.map(r => `
+                <div>${esc(r.ref)} <strong>${esc(r.title)}</strong> — prioridade ${aiPriorityLabel(r.aiSuggestion.priority)} (${r.aiSuggestion.priority}/5): ${esc(r.aiSuggestion.justification)}</div>
+            `).join('');
+        }
+
+        async function requestAiSuggestions() {
+            const button = document.getElementById('btn-ai-suggest');
+            const textoOriginal = button ? button.innerHTML : '';
+            if (button) {
+                button.disabled = true;
+                button.textContent = 'A pedir à IA…';
+            }
+            try {
+                const r = await api('/pedidos/sugestoes', { method: 'POST' });
+                showToast(`Sugestões geradas para ${r.suggested} de ${r.evaluated} pedidos.`);
+                await loadRequests();
+            } catch (err) {
+                showToast(err.message);
+            } finally {
+                if (button) {
+                    button.disabled = false;
+                    button.innerHTML = textoOriginal;
+                }
+            }
+        }
+
+        function renderRequestsTables() {
+            const bodies = {
+                PENDING: document.getElementById('table-pending-body'),
+                APPROVED: document.getElementById('table-approved-body'),
+                REJECTED: document.getElementById('table-rejected-body')
+            };
+            if (!bodies.PENDING) return;
+            renderAiBanner();
+            Object.values(bodies).forEach(body => { body.innerHTML = ''; });
 
             state.requests.forEach((req, index) => {
-                if (filterTag !== 'ALL' && req.tag !== filterTag) return;
-
+                const body = bodies[req.status];
+                if (!body) return;
                 const tr = document.createElement('tr');
                 tr.className = 'border-b border-slate-100 hover:bg-slate-50 transition';
+                tr.innerHTML = `
+                    <td class="p-2.5"><strong>${esc(req.ref)}</strong></td>
+                    <td class="p-2.5">${esc(req.title)} ${renderAiBadge(req)}</td>
+                    <td class="p-2.5">${renderTagChips(req)}</td>
+                    <td class="p-2.5 font-bold">${req.votes}</td>
+                    <td class="p-2.5">${esc(req.author)}</td>
+                    <td class="p-2.5"><span class="tag ${STATUS_CLASS[req.status] || ''}">${STATUS_LABEL[req.status] || esc(req.status)}</span></td>
+                    <td class="p-2.5">${renderRequestActions(req, index)}</td>
+                `;
+                body.appendChild(tr);
+            });
 
-                if (req.status === 'PENDING') {
-                    tr.innerHTML = `
-                        <td class="p-2.5"><strong>${esc(req.ref)}</strong></td>
-                        <td class="p-2.5">${esc(req.title)}</td>
-                        <td class="p-2.5"><span class="tag">${esc(req.tag)}</span></td>
-                        <td class="p-2.5 font-bold">${req.votes}</td>
-                        <td class="p-2.5"><button onclick="updateRequestStatus(${index}, 'APPROVED')" class="btn py-1 px-2 text-[10px]"><i class="fas fa-check"></i></button></td>
-                        <td class="p-2.5"><button onclick="updateRequestStatus(${index}, 'REJECTED')" class="btn btn-outline py-1 px-2 text-[10px]"><i class="fas fa-times"></i></button></td>
-                        <td class="p-2.5"><button onclick="deleteRequest(${index})" class="btn btn-outline py-1 px-2 text-[10px] text-red-600"><i class="fas fa-trash"></i></button></td>
-                    `;
-                    pendingBody.appendChild(tr);
-                } else if (req.status === 'APPROVED') {
-                    tr.innerHTML = `
-                        <td class="p-2.5"><strong>${esc(req.ref)}</strong></td>
-                        <td class="p-2.5">${esc(req.title)}</td>
-                        <td class="p-2.5"><span class="tag">${esc(req.tag)}</span></td>
-                        <td class="p-2.5 font-bold">${req.votes}</td>
-                        <td class="p-2.5"><span class="tag bg-blue-100 text-blue-700">Backlog</span></td>
-                        <td class="p-2.5">${eGestor ? `<button onclick="updateRequestStatus(${index}, 'APPROVED')" class="btn py-1 px-2 text-[10px]"><i class="fas fa-check"></i></button>` : '<span class="text-slate-300">—</span>'}</td>
-                        <td class="p-2.5">${eGestor ? `<button onclick="updateRequestStatus(${index}, 'REJECTED')" class="btn btn-outline py-1 px-2 text-[10px]"><i class="fas fa-times"></i></button>` : '<span class="text-slate-300">—</span>'}</td>
-                    `;
-                    approvedBody.appendChild(tr);
-                } else if (req.status === 'REJECTED') {
-                    tr.innerHTML = `
-                        <td class="p-2.5"><strong>${esc(req.ref)}</strong></td>
-                        <td class="p-2.5">${esc(req.title)}</td>
-                        <td class="p-2.5"><span class="tag">${esc(req.tag)}</span></td>
-                        <td class="p-2.5 font-bold">${req.votes}</td>
-                        <td class="p-2.5"><span class="tag bg-red-100 text-red-700">Rejeitado</span></td>
-                        <td class="p-2.5"><button onclick="showToast('Editar pedido')" class="btn btn-outline py-1 px-2 text-[10px]"><i class="fas fa-pencil"></i></button></td>
-                        <td class="p-2.5"><button onclick="deleteRequest(${index})" class="btn btn-outline py-1 px-2 text-[10px] text-red-600"><i class="fas fa-trash"></i></button></td>
-                    `;
-                    rejectedBody.appendChild(tr);
-                }
+            Object.entries(bodies).forEach(([status, body]) => {
+                if (body.children.length) return;
+                const filtrado = state.filters.q || state.filters.status || state.filters.tag || state.filters.mine;
+                const texto = filtrado ? 'Nenhum pedido corresponde aos filtros.' : `Sem pedidos ${STATUS_LABEL[status].toLowerCase()}s.`;
+                body.innerHTML = `<tr><td colspan="7" class="p-3 text-center text-slate-400">${texto}</td></tr>`;
             });
         }
 
-        function filterRequestsTable(val) {
-            renderRequestsTables(val);
-        }
-
+        // C4-US-05: só o Gestor de Produto decide, e só pedidos pendentes
         async function updateRequestStatus(index, newStatus) {
+            const req = state.requests[index];
+            if (!req) return;
             try {
-                state.requests[index] = await api(`/pedidos/${state.requests[index].id}/estado`, {
-                    method: 'PATCH',
-                    body: { status: newStatus }
-                });
-                showToast(`Estado alterado para ${newStatus}`);
-                renderRequestsTables();
-                renderVotingCards();
+                await api(`/pedidos/${req.id}/estado`, { method: 'PATCH', body: { status: newStatus } });
+                showToast(`Pedido ${req.ref} ${newStatus === 'APPROVED' ? 'aprovado' : 'rejeitado'}.`);
+                await loadRequests();
             } catch (err) {
                 showToast(err.message);
             }
         }
 
         function deleteRequest(index) {
-            openModal('Confirmar Remoção', 'Deseja realmente eliminar este pedido?', async () => {
+            const req = state.requests[index];
+            if (!req) return;
+            openModal('Confirmar Remoção', `Deseja realmente eliminar o pedido ${req.ref}?`, async () => {
                 try {
-                    await api(`/pedidos/${state.requests[index].id}`, { method: 'DELETE' });
-                    state.requests.splice(index, 1);
+                    await api(`/pedidos/${req.id}`, { method: 'DELETE' });
                     showToast('Pedido removido.');
-                    renderRequestsTables();
-                    renderVotingCards();
+                    await Promise.all([loadRequests(), loadTags()]);
                 } catch (err) {
                     showToast(err.message);
                 }
             });
         }
 
+        function splitTags(texto) {
+            return String(texto || '').split(',').map(t => t.trim()).filter(Boolean);
+        }
+
         async function handleCreateRequest(e) {
             e.preventDefault();
             const title = document.getElementById('req-title').value;
-            const tag = document.getElementById('req-tag').value;
+            const tags = splitTags(document.getElementById('req-tag').value);
             const desc = document.getElementById('req-desc').value;
 
             try {
-                const novo = await api('/pedidos', {
+                await api('/pedidos', {
                     method: 'POST',
-                    body: { title, tag, description: desc }
+                    body: { title, tags, description: desc }
                 });
-                state.requests.unshift(novo);
                 showToast('Pedido submetido com sucesso!');
 
                 document.getElementById('req-title').value = '';
+                document.getElementById('req-tag').value = '';
                 document.getElementById('req-desc').value = '';
 
                 navigateTo('requests-list');
-                renderRequestsTables();
-                renderVotingCards();
+                await Promise.all([loadRequests(), loadTags()]);
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        // --- EDITAR PEDIDO E ETIQUETAS (C4-US-02 e C4-US-04) ---
+
+        function openEditRequest(index) {
+            const req = state.requests[index];
+            if (!req) return;
+            document.getElementById('edit-req-id').value = req.id;
+            document.getElementById('edit-req-title').value = req.title;
+            document.getElementById('edit-req-tags').value = (req.tags || []).join(', ');
+            document.getElementById('edit-req-desc').value = req.description;
+            document.getElementById('edit-request-modal').classList.remove('hidden');
+        }
+
+        function closeEditRequest() {
+            document.getElementById('edit-request-modal').classList.add('hidden');
+        }
+
+        async function saveEditRequest(e) {
+            e.preventDefault();
+            const id = document.getElementById('edit-req-id').value;
+            try {
+                await api(`/pedidos/${encodeURIComponent(id)}`, {
+                    method: 'PUT',
+                    body: {
+                        title: document.getElementById('edit-req-title').value,
+                        description: document.getElementById('edit-req-desc').value,
+                        tags: splitTags(document.getElementById('edit-req-tags').value)
+                    }
+                });
+                closeEditRequest();
+                showToast('Pedido atualizado (nova versão criada).');
+                await Promise.all([loadRequests(), loadTags()]);
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        async function editRequestTags(index) {
+            const req = state.requests[index];
+            if (!req) return;
+            const atual = (req.tags || []).join(', ');
+            const resposta = window.prompt('Etiquetas do pedido (separadas por vírgulas; vazio remove todas)', atual);
+            if (resposta === null) return;
+            try {
+                await api(`/pedidos/${encodeURIComponent(req.id)}/etiquetas`, {
+                    method: 'PUT',
+                    body: { tags: splitTags(resposta) }
+                });
+                showToast('Etiquetas atualizadas.');
+                await Promise.all([loadRequests(), loadTags()]);
             } catch (err) {
                 showToast(err.message);
             }
@@ -1931,7 +2119,7 @@
             const container = document.getElementById('voting-cards-container');
             if (!container) return;
 
-            container.innerHTML = '';
+            container.innerHTML = state.requests.length ? '' : '<p class="text-xs text-slate-400">Sem pedidos para mostrar.</p>';
 
             state.requests.forEach((req, reqIdx) => {
                 const card = document.createElement('div');
@@ -1950,22 +2138,24 @@
                 card.innerHTML = `
                     <div class="flex justify-between items-start">
                         <h2 class="text-xs font-bold text-slate-800">${esc(req.title)} (${esc(req.ref)})</h2>
-                        <div class="flex gap-2">
-                            <button onclick="vote(${reqIdx}, 'up')" class="btn py-1 px-2.5 text-[10px]"><i class="fa-solid fa-thumbs-up"></i> Quero (${req.upvotes})</button>
-                            <button onclick="vote(${reqIdx}, 'down')" class="btn btn-outline py-1 px-2.5 text-[10px]"><i class="fa-solid fa-thumbs-down"></i> Não Quero (${req.downvotes})</button>
+                        <div class="flex gap-2 items-center" title="${esc(voteHint(req))}">
+                            <button onclick="vote(${reqIdx}, 'up')" ${req.canVote ? '' : 'disabled'} aria-pressed="${req.myVote === 'up'}" class="${req.myVote === 'up' ? 'btn' : 'btn btn-outline'} py-1 px-2.5 text-[10px] ${req.canVote ? '' : 'opacity-50 cursor-not-allowed'}"><i class="fa-solid fa-thumbs-up"></i> Quero (${req.upvotes})</button>
+                            <button onclick="vote(${reqIdx}, 'down')" ${req.canVote ? '' : 'disabled'} aria-pressed="${req.myVote === 'down'}" class="${req.myVote === 'down' ? 'btn' : 'btn btn-outline'} py-1 px-2.5 text-[10px] ${req.canVote ? '' : 'opacity-50 cursor-not-allowed'}"><i class="fa-solid fa-thumbs-down"></i> Não Quero (${req.downvotes})</button>
                         </div>
                     </div>
                     
                     <p class="text-xs text-slate-700">${esc(req.description)}</p>
+                    ${req.canVote ? '' : `<p class="text-[10px] text-slate-400"><i class="fa-solid fa-circle-info"></i> ${esc(voteHint(req))}</p>`}
                     
+                    ${req.aiSuggestion ? `
                     <div class="border border-orange-200 bg-orange-50/60 p-2.5 rounded-md text-xs text-orange-900 font-medium">
                         <strong><i class="fa-solid fa-wand-magic-sparkles"></i> Sugestão da IA:</strong>
-                        Alta prioridade recomendada devido ao volume expressivo de solicitações semelhantes.
-                    </div>
+                        Prioridade ${aiPriorityLabel(req.aiSuggestion.priority)} (${req.aiSuggestion.priority}/5) — ${esc(req.aiSuggestion.justification)}
+                    </div>` : ''}
 
                     <div class="flex gap-2">
-                        <span class="tag"><i class="fa-solid fa-check"></i> ${esc(req.status)}</span>
-                        <span class="tag bg-blue-50 text-blue-700"><i class="fa-solid fa-shield-halved"></i> ${esc(req.tag)}</span>
+                        <span class="tag ${STATUS_CLASS[req.status] || ''}"><i class="fa-solid fa-check"></i> ${STATUS_LABEL[req.status] || esc(req.status)}</span>
+                        ${(req.tags || []).map(t => `<span class="tag bg-blue-50 text-blue-700"><i class="fa-solid fa-shield-halved"></i> ${esc(t)}</span>`).join('')}
                     </div>
 
                     <div class="space-y-2 pt-2 border-t border-slate-100">
@@ -1980,15 +2170,42 @@
             });
         }
 
+        // Porque é que os botões de voto estão desativados (C5-US-02)
+        function voteHint(req) {
+            if (req.canVote) return '';
+            // o servidor diz exatamente porquê (próprio pedido, já decidido ou sem equipa)
+            return req.voteReason || 'Não pode votar neste pedido.';
+        }
+
+        function refreshAfterVote() {
+            renderRequestsTables();
+            renderVotingCards();
+        }
+
+        // Votar; carregar outra vez no voto ativo retira-o
         async function vote(reqIdx, type) {
+            const req = state.requests[reqIdx];
+            if (!req) return;
+            if (req.myVote === type) return removeVote(reqIdx);
             try {
-                state.requests[reqIdx] = await api(`/pedidos/${state.requests[reqIdx].id}/votos`, {
+                state.requests[reqIdx] = await api(`/pedidos/${req.id}/votos`, {
                     method: 'POST',
                     body: { type }
                 });
-                renderRequestsTables();
-                renderVotingCards();
+                refreshAfterVote();
                 showToast('Voto registado com sucesso!');
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        async function removeVote(reqIdx) {
+            const req = state.requests[reqIdx];
+            if (!req) return;
+            try {
+                state.requests[reqIdx] = await api(`/pedidos/${req.id}/votos`, { method: 'DELETE' });
+                refreshAfterVote();
+                showToast('Voto retirado.');
             } catch (err) {
                 showToast(err.message);
             }
@@ -2071,4 +2288,3 @@
                 localStorage.removeItem(TOKEN_KEY);
             }
         };
- 

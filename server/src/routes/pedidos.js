@@ -1,37 +1,58 @@
 const express = require('express');
-const { Pedido, Etiqueta, Voto, Comentario, Utilizador, Notificacao } = require('../models');
+const {
+  Pedido, Etiqueta, Voto, Comentario, Utilizador, ProductBacklog, Funcionalidade, MembroEquipa, Notificacao,
+} = require('../models');
 const { GESTOR, autenticar, exigirPerfil } = require('../auth');
 const { softwareAtual, registarAlteracao } = require('../servicos');
+const { gerarJsonOllama, tratarErroOllama } = require('../ollama');
 const {
   ESTADO_API_PARA_DB,
   TIPO_VOTO_API_PARA_DB,
   toPedidoDTO,
   toComentarioDTO,
 } = require('../mappers');
+const {
+  normalizarEtiquetas,
+  escaparRegex,
+  construirFiltro,
+  permissoes,
+  motivoSemVoto,
+  construirPromptPrioridades,
+  validarSugestoes,
+  MAX_PEDIDOS_IA,
+} = require('../pedidosUtil');
 
 const router = express.Router();
 
-// Junta a cada pedido a etiqueta, os votos e os comentários (formato do front-end)
-async function montarDTOs(pedidos) {
+// Junta a cada pedido as etiquetas, os votos, os comentários e as permissões
+// de quem pede (formato do front-end)
+async function montarDTOs(pedidos, req) {
   if (!pedidos.length) return [];
   const ids = pedidos.map((p) => p._id);
   const etiquetaIds = [...new Set(pedidos.flatMap((p) => p.etiquetaIds.map(String)))];
 
-  const [etiquetas, contagens, comentarios] = await Promise.all([
+  const [etiquetas, contagens, comentarios, meusVotos, eMembro] = await Promise.all([
     Etiqueta.find({ _id: { $in: etiquetaIds } }),
     Voto.aggregate([
       { $match: { pedidoId: { $in: ids } } },
       { $group: { _id: { pedidoId: '$pedidoId', tipo: '$tipo' }, n: { $sum: 1 } } },
     ]),
     Comentario.find({ pedidoId: { $in: ids } }).sort({ dataHora: 1 }),
+    Voto.find({ pedidoId: { $in: ids }, utilizadorId: req.utilizador.id }),
+    pertenceAEquipa(req.utilizador.id),
   ]);
-  const utilizadorIds = comentarios.flatMap((c) => [c.autorId, ...(c.mencoes || [])]);
+  const votoDe = new Map(meusVotos.map((v) => [String(v.pedidoId), v.tipo]));
+  const utilizadorIds = [
+    ...comentarios.flatMap((c) => [c.autorId, ...(c.mencoes || [])]),
+    ...pedidos.map((p) => p.autorId),
+  ];
   const utilizadores = await Utilizador.find({ _id: { $in: utilizadorIds } }, 'nome');
 
   const nomeEtiqueta = new Map(etiquetas.map((e) => [String(e._id), e.nome]));
   const nomeUtilizador = new Map(utilizadores.map((u) => [String(u._id), u.nome]));
   const nomeAutor = new Map(utilizadores.map((u) => [String(u._id), '@' + u.nome]));
   const votos = new Map(contagens.map((c) => [`${c._id.pedidoId}:${c._id.tipo}`, c.n]));
+  const eGestor = req.utilizador.perfil === GESTOR;
 
   return pedidos.map((pedido) => {
     const doPedido = comentarios
@@ -42,16 +63,38 @@ async function montarDTOs(pedidos) {
         (c.mencoes || []).map((id) => nomeUtilizador.get(String(id))).filter(Boolean).map((nome) => '@' + nome)
       ));
     return toPedidoDTO(pedido, {
-      tag: nomeEtiqueta.get(String(pedido.etiquetaIds[0])) || '',
+      tags: pedido.etiquetaIds.map((id) => nomeEtiqueta.get(String(id))).filter(Boolean),
       upvotes: votos.get(`${pedido._id}:A_FAVOR`) || 0,
       downvotes: votos.get(`${pedido._id}:CONTRA`) || 0,
       comentarios: doPedido,
+      autorNome: nomeUtilizador.get(String(pedido.autorId)) || '',
+      permissoes: permissoes({ eGestor, eAutor: String(pedido.autorId) === req.utilizador.id, estado: pedido.estado }),
+      meuVoto: votoDe.get(String(pedido._id)) || null,
+      ...motivoDoVoto(
+        motivoSemVoto({
+          eAutor: String(pedido.autorId) === req.utilizador.id,
+          estado: pedido.estado,
+          eMembro,
+          eGestor,
+        })
+      ),
     });
   });
 }
 
+// Converte o resultado de motivoSemVoto nas opções do DTO
+function motivoDoVoto(motivo) {
+  return { podeVotar: !motivo, motivoVoto: motivo ? motivo.error : '' };
+}
+
+// O utilizador pertence a alguma equipa? (C5-US-02) Conta qualquer equipa, de qualquer workspace.
+async function pertenceAEquipa(utilizadorId) {
+  return !!(await MembroEquipa.exists({ utilizadorId }));
+}
+
 async function etiquetaPorNome(softwareId, nome) {
-  let etiqueta = await Etiqueta.findOne({ softwareId, nome });
+  // Etiquetas existentes comparam-se sem distinguir maiúsculas/minúsculas
+  let etiqueta = await Etiqueta.findOne({ softwareId, nome: new RegExp(`^${escaparRegex(nome)}$`, 'i') });
   if (!etiqueta) etiqueta = await Etiqueta.create({ softwareId, nome });
   return etiqueta;
 }
@@ -72,12 +115,37 @@ async function criarNotificacao({ destinatarioId, tipo, mensagem, pedidoId, come
   await Notificacao.create({ destinatarioId, tipo, mensagem, pedidoId, comentarioId });
 }
 
-// Regra C4-US-01: o autor só edita/elimina o seu pedido se estiver "Pendente";
+async function idsDasEtiquetas(softwareId, nomes) {
+  const ids = [];
+  for (const nome of nomes) ids.push((await etiquetaPorNome(softwareId, nome))._id);
+  return ids;
+}
+
+// Lê as etiquetas do corpo do pedido: `tags` (lista) ou, por compatibilidade, `tag` (texto).
+// Devolve undefined se não vierem, null se forem inválidas.
+function etiquetasDoCorpo(body) {
+  if (body.tags !== undefined) return normalizarEtiquetas(body.tags);
+  if (body.tag !== undefined) return normalizarEtiquetas(body.tag);
+  return undefined;
+}
+
+const MSG_ETIQUETAS = 'Etiquetas inválidas (máximo 5, até 30 caracteres cada).';
+
+// Já existe um pedido com este título (sem distinguir maiúsculas)? C4-US-01: pedido não duplicado.
+function existeTitulo(softwareId, titulo, ignorarId) {
+  const filtro = { softwareId, titulo: new RegExp(`^${escaparRegex(titulo)}$`, 'i') };
+  if (ignorarId) filtro._id = { $ne: ignorarId };
+  return Pedido.exists(filtro);
+}
+
+// Regra C4-US-02: o autor só edita/elimina o seu pedido se estiver "Pendente";
 // o Gestor de Produto pode sempre.
-function podeAlterar(req, pedido) {
-  const eGestor = req.utilizador.perfil === GESTOR;
-  const eAutor = String(pedido.autorId) === req.utilizador.id;
-  return eGestor || (eAutor && pedido.estado === 'PENDENTE');
+function perms(req, pedido) {
+  return permissoes({
+    eGestor: req.utilizador.perfil === GESTOR,
+    eAutor: String(pedido.autorId) === req.utilizador.id,
+    estado: pedido.estado,
+  });
 }
 
 async function pedidoOu404(req, res) {
@@ -86,33 +154,102 @@ async function pedidoOu404(req, res) {
   return pedido;
 }
 
-// GET /api/pedidos?tag=Segurança
+// Cria (ou obtém) o Product Backlog do software e acrescenta-lhe uma funcionalidade
+// nascida do pedido aprovado (C4-US-05). Não duplica se já existir.
+async function criarFuncionalidadeDoPedido(software, pedido) {
+  if (await Funcionalidade.exists({ pedidoId: pedido._id })) return;
+  let backlog = await ProductBacklog.findOne({ softwareId: software._id });
+  if (!backlog) backlog = await ProductBacklog.create({ softwareId: software._id });
+  const posicao = (await Funcionalidade.countDocuments({ backlogId: backlog._id })) + 1;
+  await Funcionalidade.create({
+    backlogId: backlog._id,
+    titulo: pedido.titulo,
+    descricao: pedido.descricao,
+    estado: 'POR_FAZER',
+    posicao,
+    pedidoId: pedido._id,
+  });
+}
+
+// GET /api/pedidos?q=texto&status=PENDING|APPROVED|REJECTED&tag=Segurança&tag=Relatórios&mine=true
+// (C4-US-03) Todos os filtros são opcionais e combinam-se (E).
 router.get('/', autenticar, async (req, res, next) => {
   try {
     const software = await softwareAtual();
-    const filtro = { softwareId: software._id };
-    if (req.query.tag) {
-      const etiqueta = await Etiqueta.findOne({ softwareId: software._id, nome: String(req.query.tag) });
-      if (!etiqueta) return res.json([]);
-      filtro.etiquetaIds = etiqueta._id;
+    let estado;
+    if (req.query.status) {
+      estado = ESTADO_API_PARA_DB[String(req.query.status)];
+      if (!estado) return res.status(400).json({ error: 'Estado inválido.' });
     }
+    let etiquetaIds;
+    if (req.query.tag) {
+      const nomes = normalizarEtiquetas([].concat(req.query.tag));
+      if (!nomes) return res.status(400).json({ error: MSG_ETIQUETAS });
+      const encontradas = await Etiqueta.find({
+        softwareId: software._id,
+        nome: { $in: nomes.map((n) => new RegExp(`^${escaparRegex(n)}$`, 'i')) },
+      });
+      if (encontradas.length < nomes.length) return res.json([]); // etiqueta inexistente: nada corresponde
+      etiquetaIds = encontradas.map((e) => e._id);
+    }
+    const filtro = construirFiltro({
+      softwareId: software._id,
+      texto: req.query.q,
+      estado,
+      etiquetaIds,
+      autorId: req.query.mine === 'true' ? req.utilizador.id : undefined,
+    });
     const pedidos = await Pedido.find(filtro).sort({ dataCriacao: -1 });
-    res.json(await montarDTOs(pedidos));
+    res.json(await montarDTOs(pedidos, req));
   } catch (err) {
     next(err);
   }
 });
 
-// POST /api/pedidos  { title, tag, description }
+// GET /api/pedidos/etiquetas  → etiquetas existentes e quantos pedidos usam cada uma
+router.get('/etiquetas', autenticar, async (req, res, next) => {
+  try {
+    const software = await softwareAtual();
+    const [etiquetas, usos] = await Promise.all([
+      Etiqueta.find({ softwareId: software._id }).sort({ nome: 1 }),
+      Pedido.aggregate([
+        { $match: { softwareId: software._id } },
+        { $unwind: '$etiquetaIds' },
+        { $group: { _id: '$etiquetaIds', n: { $sum: 1 } } },
+      ]),
+    ]);
+    const total = new Map(usos.map((u) => [String(u._id), u.n]));
+    res.json(etiquetas.map((e) => ({ id: String(e._id), nome: e.nome, total: total.get(String(e._id)) || 0 })));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/pedidos/:id  (consulta de um pedido, com as respetivas versões)
+router.get('/:id', autenticar, async (req, res, next) => {
+  try {
+    const pedido = await pedidoOu404(req, res);
+    if (!pedido) return;
+    res.json((await montarDTOs([pedido], req))[0]);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/pedidos  { title, description, tags: [..] }   (também aceita tag: "texto")
 router.post('/', autenticar, async (req, res, next) => {
   try {
     const titulo = String(req.body.title || '').trim();
     const descricao = String(req.body.description || '').trim();
-    const tag = String(req.body.tag || '').trim();
+    const tags = etiquetasDoCorpo(req.body);
     if (!titulo) return res.status(400).json({ error: 'O título é obrigatório.' });
+    if (tags === null) return res.status(400).json({ error: MSG_ETIQUETAS });
 
     const software = await softwareAtual();
-    const etiquetaIds = tag ? [(await etiquetaPorNome(software._id, tag))._id] : [];
+    if (await existeTitulo(software._id, titulo)) {
+      return res.status(409).json({ error: 'Já existe um pedido com este título.' });
+    }
+    const etiquetaIds = await idsDasEtiquetas(software._id, tags || []);
     const agora = new Date();
     const pedido = await Pedido.create({
       softwareId: software._id,
@@ -124,31 +261,34 @@ router.post('/', autenticar, async (req, res, next) => {
       etiquetaIds,
       versoes: [{ numero: 1, titulo, descricao, data: agora }],
     });
-    // o autor vota a favor do seu próprio pedido (como no protótipo)
-    await Voto.create({ pedidoId: pedido._id, utilizadorId: req.utilizador.id, tipo: 'A_FAVOR', data: agora });
     await registarAlteracao(software.workspaceId, req.utilizador.id, 'Pedido', 'criar', `Pedido "${titulo}" submetido`);
-    res.status(201).json((await montarDTOs([pedido]))[0]);
+    res.status(201).json((await montarDTOs([pedido], req))[0]);
   } catch (err) {
     next(err);
   }
 });
 
-// PUT /api/pedidos/:id  { title, description, tag }  (cria uma nova versão)
+// PUT /api/pedidos/:id  { title?, description?, tags? }  (cria uma nova versão do pedido)
 router.put('/:id', autenticar, async (req, res, next) => {
   try {
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
-    if (!podeAlterar(req, pedido)) {
+    if (!perms(req, pedido).podeEditar) {
       return res.status(403).json({ error: 'Só pode editar os seus pedidos pendentes.' });
     }
     const software = await softwareAtual();
     if (req.body.title !== undefined) {
       const titulo = String(req.body.title).trim();
       if (!titulo) return res.status(400).json({ error: 'O título é obrigatório.' });
+      if (await existeTitulo(software._id, titulo, pedido._id)) {
+        return res.status(409).json({ error: 'Já existe um pedido com este título.' });
+      }
       pedido.titulo = titulo;
     }
     if (req.body.description !== undefined) pedido.descricao = String(req.body.description).trim();
-    if (req.body.tag) pedido.etiquetaIds = [(await etiquetaPorNome(software._id, String(req.body.tag).trim()))._id];
+    const tags = etiquetasDoCorpo(req.body);
+    if (tags === null) return res.status(400).json({ error: MSG_ETIQUETAS });
+    if (tags !== undefined) pedido.etiquetaIds = await idsDasEtiquetas(software._id, tags);
     pedido.versoes.push({
       numero: pedido.versoes.length + 1,
       titulo: pedido.titulo,
@@ -157,30 +297,66 @@ router.put('/:id', autenticar, async (req, res, next) => {
     });
     await pedido.save();
     await registarAlteracao(software.workspaceId, req.utilizador.id, 'Pedido', 'atualizar', `Pedido "${pedido.titulo}" editado`);
-    res.json((await montarDTOs([pedido]))[0]);
+    res.json((await montarDTOs([pedido], req))[0]);
   } catch (err) {
     next(err);
   }
 });
 
-// PATCH /api/pedidos/:id/estado  { status: 'APPROVED' | 'REJECTED' | 'PENDING' }  (só Gestor de Produto)
+// PUT /api/pedidos/:id/etiquetas  { tags: [..] }  (C4-US-04: adicionar, remover ou alterar etiquetas)
+// O autor (em qualquer estado) e o Gestor de Produto podem fazê-lo; não cria nova versão.
+router.put('/:id/etiquetas', autenticar, async (req, res, next) => {
+  try {
+    const pedido = await pedidoOu404(req, res);
+    if (!pedido) return;
+    if (!perms(req, pedido).podeEtiquetar) {
+      return res.status(403).json({ error: 'Só pode etiquetar os seus pedidos.' });
+    }
+    if (!Array.isArray(req.body.tags)) return res.status(400).json({ error: 'Indique a lista de etiquetas.' });
+    const tags = normalizarEtiquetas(req.body.tags);
+    if (tags === null) return res.status(400).json({ error: MSG_ETIQUETAS });
+    const software = await softwareAtual();
+    pedido.etiquetaIds = await idsDasEtiquetas(software._id, tags);
+    await pedido.save();
+    await registarAlteracao(software.workspaceId, req.utilizador.id, 'Pedido', 'etiquetar', `Etiquetas do pedido "${pedido.titulo}": ${tags.join(', ') || '(nenhuma)'}`);
+    res.json((await montarDTOs([pedido], req))[0]);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/pedidos/:id/estado  { status: 'APPROVED' | 'REJECTED', tags?: [..] }  (só Gestor de Produto)
+// C4-US-05: só se decide um pedido "Pendente". Ao aprovar, nasce uma funcionalidade no
+// Product Backlog. Opcionalmente atualiza as etiquetas na mesma operação («extends»).
 router.patch('/:id/estado', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
     const estado = ESTADO_API_PARA_DB[req.body.status];
-    if (!estado) return res.status(400).json({ error: 'Estado inválido.' });
+    if (!estado || estado === 'PENDENTE') {
+      return res.status(400).json({ error: 'Estado inválido: indique APPROVED ou REJECTED.' });
+    }
+    let tags;
+    if (req.body.tags !== undefined) {
+      tags = normalizarEtiquetas(req.body.tags);
+      if (tags === null) return res.status(400).json({ error: MSG_ETIQUETAS });
+    }
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
+    if (pedido.estado !== 'PENDENTE') {
+      return res.status(409).json({ error: 'Só é possível aprovar ou rejeitar pedidos pendentes.' });
+    }
+    const software = await softwareAtual();
+    if (tags !== undefined) pedido.etiquetaIds = await idsDasEtiquetas(software._id, tags);
     pedido.estado = estado;
     await pedido.save();
-    const software = await softwareAtual();
-    await registarAlteracao(software.workspaceId, req.utilizador.id, 'Pedido', estado === 'APROVADO' ? 'aprovar' : 'alterar estado', `Pedido "${pedido.titulo}": ${estado}`);
+    if (estado === 'APROVADO') await criarFuncionalidadeDoPedido(software, pedido);
+    await registarAlteracao(software.workspaceId, req.utilizador.id, 'Pedido', estado === 'APROVADO' ? 'aprovar' : 'rejeitar', `Pedido "${pedido.titulo}": ${estado}`);
     await criarNotificacao({
       destinatarioId: pedido.autorId,
       tipo: 'ALTERACAO',
       mensagem: `O estado do seu pedido "${pedido.titulo}" foi alterado para ${estado}.`,
       pedidoId: pedido._id,
     });
-    res.json((await montarDTOs([pedido]))[0]);
+    res.json((await montarDTOs([pedido], req))[0]);
   } catch (err) {
     next(err);
   }
@@ -191,12 +367,13 @@ router.delete('/:id', autenticar, async (req, res, next) => {
   try {
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
-    if (!podeAlterar(req, pedido)) {
+    if (!perms(req, pedido).podeEliminar) {
       return res.status(403).json({ error: 'Só pode eliminar os seus pedidos pendentes.' });
     }
     await Promise.all([
       Voto.deleteMany({ pedidoId: pedido._id }),
       Comentario.deleteMany({ pedidoId: pedido._id }),
+      Funcionalidade.updateMany({ pedidoId: pedido._id }, { $unset: { pedidoId: 1 } }),
       pedido.deleteOne(),
     ]);
     const software = await softwareAtual();
@@ -207,14 +384,29 @@ router.delete('/:id', autenticar, async (req, res, next) => {
   }
 });
 
+// Valida as regras de C5-US-02; se não puder votar responde com o motivo e devolve false.
+async function podeVotarOuResponde(req, res, pedido, { exigirEquipa }) {
+  const motivo = motivoSemVoto({
+    eAutor: String(pedido.autorId) === req.utilizador.id,
+    estado: pedido.estado,
+    eMembro: exigirEquipa ? await pertenceAEquipa(req.utilizador.id) : true,
+    eGestor: req.utilizador.perfil === GESTOR,
+    exigirEquipa,
+  });
+  if (motivo) res.status(motivo.status).json({ error: motivo.error });
+  return !motivo;
+}
+
 // POST /api/pedidos/:id/votos  { type: 'up' | 'down' }
-// Um voto por utilizador: repetir o mesmo voto retira-o; o outro tipo substitui-o.
+// Um voto por utilizador, só em pedidos pendentes de outros e por quem pertence a uma equipa.
+// Repetir o mesmo voto retira-o; o outro tipo substitui-o.
 router.post('/:id/votos', autenticar, async (req, res, next) => {
   try {
     const tipo = TIPO_VOTO_API_PARA_DB[req.body.type];
     if (!tipo) return res.status(400).json({ error: 'Tipo de voto inválido.' });
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
+    if (!(await podeVotarOuResponde(req, res, pedido, { exigirEquipa: true }))) return;
 
     const existente = await Voto.findOne({ pedidoId: pedido._id, utilizadorId: req.utilizador.id });
     if (existente && existente.tipo === tipo) {
@@ -226,9 +418,80 @@ router.post('/:id/votos', autenticar, async (req, res, next) => {
     } else {
       await Voto.create({ pedidoId: pedido._id, utilizadorId: req.utilizador.id, tipo, data: new Date() });
     }
-    res.json((await montarDTOs([pedido]))[0]);
+    res.json((await montarDTOs([pedido], req))[0]);
   } catch (err) {
     next(err);
+  }
+});
+
+// DELETE /api/pedidos/:id/votos  → retira o voto do utilizador (se não tiver voto, não faz nada)
+router.delete('/:id/votos', autenticar, async (req, res, next) => {
+  try {
+    const pedido = await pedidoOu404(req, res);
+    if (!pedido) return;
+    if (!(await podeVotarOuResponde(req, res, pedido, { exigirEquipa: false }))) return;
+    await Voto.deleteOne({ pedidoId: pedido._id, utilizadorId: req.utilizador.id });
+    res.json((await montarDTOs([pedido], req))[0]);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/pedidos/sugestoes  (só Gestor de Produto) — C5-US-01
+// Pede à IA uma prioridade (1 a 5) e uma justificação para cada pedido pendente, com base nos
+// votos, nos comentários e nas restantes informações, e guarda-a em cada pedido (sugestoesIA).
+router.post('/sugestoes', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
+  try {
+    const software = await softwareAtual();
+    const pedidos = await Pedido.find({ softwareId: software._id, estado: 'PENDENTE' })
+      .sort({ dataCriacao: -1 })
+      .limit(MAX_PEDIDOS_IA);
+    if (!pedidos.length) return res.status(409).json({ error: 'Não há pedidos pendentes para avaliar.' });
+
+    const dtos = await montarDTOs(pedidos, req);
+    const prompt = construirPromptPrioridades(
+      dtos.map((d) => ({
+        id: d.id,
+        title: d.title,
+        description: d.description,
+        tags: d.tags,
+        upvotes: d.upvotes,
+        downvotes: d.downvotes,
+        comments: d.comments.length,
+      }))
+    );
+    const resposta = await gerarJsonOllama(prompt);
+    const sugestoes = validarSugestoes(resposta, dtos.map((d) => ({ id: d.id, ref: d.ref })));
+    if (!sugestoes.length) {
+      return res.status(502).json({ error: 'A IA não devolveu sugestões válidas. Tente novamente.' });
+    }
+
+    const dataGeracao = new Date();
+    await Promise.all(
+      sugestoes.map((s) =>
+        Pedido.updateOne(
+          { _id: s.id },
+          {
+            $push: {
+              sugestoesIA: {
+                $each: [{ prioridadeRecomendada: s.prioridade, justificacao: s.justificacao, dataGeracao }],
+                $slice: -5, // guarda só as 5 últimas
+              },
+            },
+          }
+        )
+      )
+    );
+    await registarAlteracao(
+      software.workspaceId,
+      req.utilizador.id,
+      'Pedido',
+      'sugerir_prioridade',
+      `Sugestões de prioridade por IA geradas para ${sugestoes.length} pedido(s)`
+    );
+    res.json({ generatedAt: dataGeracao, evaluated: pedidos.length, suggested: sugestoes.length });
+  } catch (err) {
+    tratarErroOllama(err, res, next);
   }
 });
 
@@ -269,7 +532,7 @@ router.post('/:id/comentarios', autenticar, async (req, res, next) => {
       pedidoId: pedido._id,
       comentarioId: comentario._id,
     })));
-    res.status(201).json((await montarDTOs([pedido]))[0]);
+    res.status(201).json((await montarDTOs([pedido], req))[0]);
   } catch (err) {
     next(err);
   }
