@@ -198,6 +198,8 @@ const notificacaoSchema = new Schema(
     destinatarioId: { type: ObjectId, ref: 'Utilizador', required: true },
     tipo: { type: String, enum: ['ALTERACAO', 'MENCAO'], required: true },
     mensagem: { type: String, required: true },
+    pedidoId: { type: ObjectId, ref: 'Pedido' },
+    comentarioId: { type: ObjectId, ref: 'Comentario' },
     lida: { type: Boolean, default: false, required: true },
     dataHora: { type: Date, default: Date.now, required: true },
   },
