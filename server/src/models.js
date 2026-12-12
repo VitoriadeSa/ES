@@ -338,6 +338,7 @@ const releaseSchema = new Schema(
   {
     softwareId: { type: ObjectId, ref: 'Software', required: true },
     nome: { type: String, required: true },
+    descricao: String,
     dataInicio: Date,
     dataPrevistaLancamento: Date,
     estado: { type: String, enum: ['PLANEADA', 'EM_PROGRESSO', 'LANCADA'], default: 'PLANEADA', required: true },
