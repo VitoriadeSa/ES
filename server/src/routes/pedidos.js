@@ -1,5 +1,5 @@
 const express = require('express');
-const { Pedido, Etiqueta, Voto, Comentario, Utilizador } = require('../models');
+const { Pedido, Etiqueta, Voto, Comentario, Utilizador, Notificacao } = require('../models');
 const { GESTOR, autenticar, exigirPerfil } = require('../auth');
 const { softwareAtual, registarAlteracao } = require('../servicos');
 const {
@@ -25,16 +25,22 @@ async function montarDTOs(pedidos) {
     ]),
     Comentario.find({ pedidoId: { $in: ids } }).sort({ dataHora: 1 }),
   ]);
-  const autores = await Utilizador.find({ _id: { $in: comentarios.map((c) => c.autorId) } }, 'nome');
+  const utilizadorIds = comentarios.flatMap((c) => [c.autorId, ...(c.mencoes || [])]);
+  const utilizadores = await Utilizador.find({ _id: { $in: utilizadorIds } }, 'nome');
 
   const nomeEtiqueta = new Map(etiquetas.map((e) => [String(e._id), e.nome]));
-  const nomeAutor = new Map(autores.map((a) => [String(a._id), '@' + a.nome]));
+  const nomeUtilizador = new Map(utilizadores.map((u) => [String(u._id), u.nome]));
+  const nomeAutor = new Map(utilizadores.map((u) => [String(u._id), '@' + u.nome]));
   const votos = new Map(contagens.map((c) => [`${c._id.pedidoId}:${c._id.tipo}`, c.n]));
 
   return pedidos.map((pedido) => {
     const doPedido = comentarios
       .filter((c) => String(c.pedidoId) === String(pedido._id))
-      .map((c) => toComentarioDTO(c, nomeAutor.get(String(c.autorId)) || '@Utilizador'));
+      .map((c) => toComentarioDTO(
+        c,
+        nomeAutor.get(String(c.autorId)) || '@Utilizador',
+        (c.mencoes || []).map((id) => nomeUtilizador.get(String(id))).filter(Boolean).map((nome) => '@' + nome)
+      ));
     return toPedidoDTO(pedido, {
       tag: nomeEtiqueta.get(String(pedido.etiquetaIds[0])) || '',
       upvotes: votos.get(`${pedido._id}:A_FAVOR`) || 0,
@@ -48,6 +54,22 @@ async function etiquetaPorNome(softwareId, nome) {
   let etiqueta = await Etiqueta.findOne({ softwareId, nome });
   if (!etiqueta) etiqueta = await Etiqueta.create({ softwareId, nome });
   return etiqueta;
+}
+
+async function utilizadoresMencionados(texto) {
+  const tokens = [...texto.matchAll(/@([^\s,.!?;:()[\]{}]+)/g)].map((m) => m[1].toLowerCase());
+  if (!tokens.length) return [];
+  const utilizadores = await Utilizador.find({}, 'nome email');
+  return utilizadores.filter((utilizador) => {
+    const nome = utilizador.nome.toLowerCase();
+    const email = utilizador.email.toLowerCase();
+    return tokens.some((token) => nome.includes(token) || email.startsWith(token));
+  });
+}
+
+async function criarNotificacao({ destinatarioId, tipo, mensagem, pedidoId, comentarioId }) {
+  if (String(destinatarioId) === '') return;
+  await Notificacao.create({ destinatarioId, tipo, mensagem, pedidoId, comentarioId });
 }
 
 // Regra C4-US-01: o autor só edita/elimina o seu pedido se estiver "Pendente";
@@ -152,6 +174,12 @@ router.patch('/:id/estado', autenticar, exigirPerfil(GESTOR), async (req, res, n
     await pedido.save();
     const software = await softwareAtual();
     await registarAlteracao(software.workspaceId, req.utilizador.id, 'Pedido', estado === 'APROVADO' ? 'aprovar' : 'alterar estado', `Pedido "${pedido.titulo}": ${estado}`);
+    await criarNotificacao({
+      destinatarioId: pedido.autorId,
+      tipo: 'ALTERACAO',
+      mensagem: `O estado do seu pedido "${pedido.titulo}" foi alterado para ${estado}.`,
+      pedidoId: pedido._id,
+    });
     res.json((await montarDTOs([pedido]))[0]);
   } catch (err) {
     next(err);
@@ -211,7 +239,36 @@ router.post('/:id/comentarios', autenticar, async (req, res, next) => {
     if (!texto) return res.status(400).json({ error: 'O comentário não pode estar vazio.' });
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
-    await Comentario.create({ pedidoId: pedido._id, autorId: req.utilizador.id, texto, dataHora: new Date() });
+    const mencionados = await utilizadoresMencionados(texto);
+    const comentario = await Comentario.create({
+      pedidoId: pedido._id,
+      autorId: req.utilizador.id,
+      texto,
+      dataHora: new Date(),
+      mencoes: mencionados.map((u) => u._id),
+    });
+    const destinatarios = new Map();
+    for (const utilizador of mencionados) {
+      if (String(utilizador._id) !== req.utilizador.id) {
+        destinatarios.set(String(utilizador._id), {
+          destinatarioId: utilizador._id,
+          tipo: 'MENCAO',
+          mensagem: `Foi mencionado num comentário do pedido "${pedido.titulo}".`,
+        });
+      }
+    }
+    if (String(pedido.autorId) !== req.utilizador.id && !destinatarios.has(String(pedido.autorId))) {
+      destinatarios.set(String(pedido.autorId), {
+        destinatarioId: pedido.autorId,
+        tipo: 'ALTERACAO',
+        mensagem: `Existem um novo comentário no seu pedido "${pedido.titulo}".`,
+      });
+    }
+    await Promise.all([...destinatarios.values()].map((dados) => criarNotificacao({
+      ...dados,
+      pedidoId: pedido._id,
+      comentarioId: comentario._id,
+    })));
     res.status(201).json((await montarDTOs([pedido]))[0]);
   } catch (err) {
     next(err);
