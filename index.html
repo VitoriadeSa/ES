@@ -667,35 +667,42 @@
 
                <!-- ================= 9. PÁGINA: ROADMAP DO PRODUTO ================= -->
 				<section id="page-roadmap" class="view-panel hidden space-y-6">
-					<!-- Grelha de Métricas -->
-					<div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
-						<div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
-							<h3 class="text-lg font-extrabold text-[#d9480f]">18</h3>
-							<p class="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Pedidos Submetidos</p>
+					<div class="space-y-4">
+						<div class="flex flex-wrap items-end justify-between gap-3">
+							<div>
+								<h2 class="text-sm font-bold text-slate-800">Métricas do Workspace</h2>
+								<p id="metrics-period-label" class="mt-1 text-[11px] text-slate-500">Indicadores do período selecionado</p>
+							</div>
+							<div>
+								<label for="metrics-period" class="mb-1 block text-xs font-semibold text-slate-700">Período</label>
+								<select id="metrics-period" onchange="loadMetrics()" class="min-w-[180px] rounded-md border border-slate-300 bg-white p-2 text-xs">
+									<option value="30d">Últimos 30 dias</option>
+									<option value="90d">Últimos 90 dias</option>
+									<option value="12m">Últimos 12 meses</option>
+									<option value="all">Todo o período</option>
+								</select>
+							</div>
 						</div>
-						<div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
-							<h3 class="text-lg font-extrabold text-[#d9480f]">2 / 4</h3>
-							<p class="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Pedidos Aprovados / Rejeitados</p>
+						<p id="metrics-error" class="hidden rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-700"></p>
+						<div class="grid grid-cols-2 gap-3 md:grid-cols-4">
+							<div class="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"><h3 id="metric-submitted" class="text-lg font-extrabold text-[#d9480f]">—</h3><p class="text-[9px] font-bold uppercase tracking-wider text-slate-500">Pedidos submetidos</p></div>
+							<div class="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"><h3 id="metric-approved" class="text-lg font-extrabold text-[#d9480f]">—</h3><p class="text-[9px] font-bold uppercase tracking-wider text-slate-500">Pedidos aprovados</p></div>
+							<div class="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"><h3 id="metric-rejected" class="text-lg font-extrabold text-[#d9480f]">—</h3><p class="text-[9px] font-bold uppercase tracking-wider text-slate-500">Pedidos rejeitados</p></div>
+							<div class="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"><h3 id="metric-lead-time" class="text-lg font-extrabold text-[#d9480f]">—</h3><p class="text-[9px] font-bold uppercase tracking-wider text-slate-500">Lead Time médio</p><p id="metric-lead-sample" class="mt-1 text-[10px] text-slate-400"></p></div>
+							<div class="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"><h3 id="metric-cycle-time" class="text-lg font-extrabold text-[#d9480f]">—</h3><p class="text-[9px] font-bold uppercase tracking-wider text-slate-500">Cycle Time médio</p><p id="metric-cycle-sample" class="mt-1 text-[10px] text-slate-400"></p></div>
+							<div class="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"><h3 id="metric-workload" class="text-lg font-extrabold text-[#d9480f]">—</h3><p class="text-[9px] font-bold uppercase tracking-wider text-slate-500">Carga planeada</p><p id="metric-workload-note" class="mt-1 text-[10px] text-slate-400"></p></div>
+							<div class="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"><h3 id="metric-roadmap-progress" class="text-lg font-extrabold text-[#d9480f]">—</h3><p class="text-[9px] font-bold uppercase tracking-wider text-slate-500">Progresso do Roadmap</p><p id="metric-roadmap-sample" class="mt-1 text-[10px] text-slate-400"></p></div>
+							<div class="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"><h3 id="metric-release-features" class="text-lg font-extrabold text-[#d9480f]">—</h3><p class="text-[9px] font-bold uppercase tracking-wider text-slate-500">Funcionalidades por Release</p></div>
 						</div>
-						<div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
-							<h3 class="text-lg font-extrabold text-[#d9480f]">4 dias</h3>
-							<p class="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Lead Time</p>
-						</div>
-						<div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
-							<h3 class="text-lg font-extrabold text-[#d9480f]">4 dias</h3>
-							<p class="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Cycle Time</p>
-						</div>
-						<div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
-							<h3 class="text-lg font-extrabold text-[#d9480f]">5 hrs / dia</h3>
-							<p class="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Carga de Trabalho</p>
-						</div>
-						<div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
-							<h3 class="text-lg font-extrabold text-[#d9480f]">70%</h3>
-							<p class="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Progresso</p>
-						</div>
-						<div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
-							<h3 class="text-lg font-extrabold text-[#d9480f]">5</h3>
-							<p class="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Funcionalidades por Release</p>
+						<div class="grid gap-3 md:grid-cols-2">
+							<div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+								<h3 class="mb-2 text-xs font-bold text-slate-800">Distribuição por Release</h3>
+								<div id="metric-release-breakdown" class="space-y-1 text-[11px] text-slate-600">—</div>
+							</div>
+							<div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+								<h3 class="mb-2 text-xs font-bold text-slate-800">Carga por Equipa</h3>
+								<div id="metric-team-breakdown" class="space-y-1 text-[11px] text-slate-600">—</div>
+							</div>
 						</div>
 					</div>
 
