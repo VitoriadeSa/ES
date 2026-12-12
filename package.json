@@ -1,21 +1,22 @@
 {
-  "name": "nexuseng",
+  "name": "nexuseng-server",
   "version": "1.0.0",
   "private": true,
+  "description": "API (Node.js + Express + MongoDB) do NexusEng",
+  "main": "src/index.js",
+  "engines": { "node": ">=18" },
   "scripts": {
-    "postinstall": "npm --prefix server install",
-    "start": "npm --prefix server start",
-    "dev": "npm --prefix server run dev",
-    "test": "npm --prefix server test",
-    "check": "node --check script.js && npm --prefix server run check",
-    "test:auth": "playwright test tests/auth.spec.js",
-    "test:workspace": "playwright test tests/workspace.spec.js",
-    "test:backlog": "playwright test tests/backlog.spec.js",
-    "test:c6": "playwright test tests/requisitos.spec.js"
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test",
+    "check": "node --check src/index.js && node --check src/bootstrap.js && node --check src/models.js && node --check src/abrir.js && node --check src/auth.js && node --check src/mappers.js && node --check src/servicos.js && node --check src/routes/auth.js && node --check src/routes/pedidos.js && node --check src/routes/workspaces.js && node --check src/routes/releases.js"
   },
-  "devDependencies": {
-    "@playwright/test": "^1.49.0",
-    "serve": "^14.2.4",
-    "wait-on": "^8.0.1"
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.5.1"
   }
 }
