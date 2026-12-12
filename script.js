@@ -24,7 +24,8 @@
             sprintTraceability: [],
             userStories: [],
             storyFeatureOptions: [],
-            sprintStorySuggestions: []
+            sprintStorySuggestions: [],
+            notifications: []
         };
 
         // --- LIGAÇÃO À API ---
@@ -64,6 +65,58 @@
             }
             renderRequestsTables();
             renderVotingCards();
+        }
+
+        async function loadNotifications() {
+            try {
+                state.notifications = await api('/notificacoes');
+                renderNotifications();
+            } catch {
+                state.notifications = [];
+                renderNotifications();
+            }
+        }
+
+        function renderNotifications() {
+            const container = document.getElementById('dashboard-notifications');
+            if (!container) return;
+            const naoLidas = state.notifications.filter((notificacao) =>
+                !(notificacao.lida ?? notificacao.read)
+            );
+            if (!state.notifications.length) {
+                container.innerHTML = '<p class="text-xs text-slate-500">Não existem notificações.</p>';
+                return;
+            }
+            container.innerHTML = state.notifications.map((notificacao) => {
+                const lida = notificacao.lida ?? notificacao.read;
+                const mensagem = notificacao.mensagem ?? notificacao.message ?? '';
+                const tipo = notificacao.tipo ?? notificacao.type ?? 'ALTERACAO';
+                const data = notificacao.dataHora ?? notificacao.date;
+                let hora = '';
+                if (data) {
+                    const parsed = new Date(data);
+                    if (!Number.isNaN(parsed.getTime())) hora = parsed.toLocaleString('pt-PT');
+                }
+                return `
+                    <div class="flex items-start justify-between gap-3 rounded-md border p-2.5 ${lida ? 'border-slate-100 bg-slate-50' : 'border-orange-200 bg-orange-50'}">
+                        <div class="text-xs text-slate-700">
+                            <div class="font-bold ${tipo === 'MENCAO' ? 'text-orange-700' : 'text-slate-800'}">${tipo === 'MENCAO' ? 'Menção' : 'Alteração'}</div>
+                            <p class="mt-1">${esc(mensagem)}</p>
+                            ${hora ? `<span class="mt-1 block text-[10px] text-slate-400">${esc(hora)}</span>` : ''}
+                        </div>
+                        ${lida ? '' : `<button type="button" onclick="marcarNotificacaoComoLida('${esc(notificacao.id)}')" class="shrink-0 text-[10px] font-semibold text-orange-700 hover:text-orange-900">Marcar como lida</button>`}
+                    </div>
+                `;
+            }).join('');
+        }
+
+        async function marcarNotificacaoComoLida(id) {
+            try {
+                await api(`/notificacoes/${encodeURIComponent(id)}/lida`, { method: 'PATCH' });
+                await loadNotifications();
+            } catch (err) {
+                showToast(err.message);
+            }
         }
 
         function backlogPath(suffix = '') {
@@ -1092,6 +1145,7 @@
             document.getElementById('app-flow').classList.remove('hidden');
             loadRequests();
             loadWorkspaces();
+            loadNotifications();
         }
 
         async function handleLogin(e) {
@@ -1162,6 +1216,7 @@
                 activeNav.classList.add('active');
             }
             if (viewId === 'sprints') loadSprints();
+            if (viewId === 'dashboard') loadNotifications();
 
             // Títulos da barra superior
             const titles = {
@@ -1631,7 +1686,7 @@
                     <div class="space-y-2 pt-2 border-t border-slate-100">
                         ${commentsHtml}
                         <div class="flex gap-2 mt-2">
-                            <textarea id="comment-input-${reqIdx}" placeholder="Escreva um comentário..." rows="1" class="flex-1 p-2 border border-slate-200 rounded-md text-xs outline-none focus:border-orange-500"></textarea>
+                            <textarea id="comment-input-${reqIdx}" placeholder="Escreva um comentário. Use @nome para mencionar..." rows="1" class="flex-1 p-2 border border-slate-200 rounded-md text-xs outline-none focus:border-orange-500"></textarea>
                             <button onclick="addComment(${reqIdx})" class="btn px-3"><i class="fa-solid fa-paper-plane"></i></button>
                         </div>
                     </div>
