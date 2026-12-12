@@ -176,6 +176,8 @@ colecao('funcionalidades', ['backlogId', 'titulo', 'estado', 'posicao'], {
   dependencias: arrayOf(oid),
   releaseId: oid,            // opcional (0..1)
   sprintId: oid,             // sprint atual (opcional)
+  dataInicioReal: date,
+  dataConclusao: date,
   impacto: Nivel,
   esforco: Nivel,
   equipaId: oid,             // equipa responsável (opcional)
