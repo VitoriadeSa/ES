@@ -30,6 +30,7 @@ app.use('/api/sprints', require('./routes/sprints'));
 app.use('/api/pedidos', require('./routes/pedidos'));
 app.use('/api/notificacoes', require('./routes/notificacoes'));
 app.use('/api/releases', require('./routes/releases'));
+app.use('/api/metrics', require('./routes/metrics'));
 
 // Front-end servido pelo próprio servidor: só estes ficheiros (nunca a pasta
 // inteira, para não expor o server/.env nem o código do servidor).
