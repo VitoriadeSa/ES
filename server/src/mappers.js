@@ -24,12 +24,14 @@ function formatarHora(data) {
   return new Date(data).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
 }
 
-function toComentarioDTO(comentario, autorNome) {
+function toComentarioDTO(comentario, autorNome, mencionados = []) {
   return {
     id: String(comentario._id),
     author: autorNome,
     time: formatarHora(comentario.dataHora),
     text: comentario.texto,
+    mentions: mencionados,
+    mencoes: mencionados,
   };
 }
 
