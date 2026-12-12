@@ -27,7 +27,9 @@
             userStories: [],
             storyFeatureOptions: [],
             sprintStorySuggestions: [],
-            notifications: []
+            notifications: [],
+            metrics: null,
+            metricsError: ''
         };
 
         // --- LIGAÇÃO À API ---
@@ -77,6 +79,84 @@
                 state.notifications = [];
                 renderNotifications();
             }
+        }
+
+        async function loadMetrics() {
+            const workspaceId = state.currentWorkspace;
+            const period = document.getElementById('metrics-period')?.value || '30d';
+            if (!workspaceId) {
+                state.metrics = null;
+                state.metricsError = '';
+                renderMetrics();
+                return;
+            }
+            try {
+                const metrics = await api(`/metrics?workspaceId=${encodeURIComponent(workspaceId)}&period=${encodeURIComponent(period)}`);
+                if (workspaceId !== state.currentWorkspace
+                    || period !== document.getElementById('metrics-period')?.value) return;
+                state.metrics = metrics;
+                state.metricsError = '';
+            } catch (err) {
+                if (workspaceId !== state.currentWorkspace
+                    || period !== document.getElementById('metrics-period')?.value) return;
+                state.metrics = null;
+                state.metricsError = err.message;
+            }
+            renderMetrics();
+        }
+
+        function renderMetrics() {
+            const metrics = state.metrics;
+            const error = document.getElementById('metrics-error');
+            const periodNames = {
+                '30d': 'Últimos 30 dias',
+                '90d': 'Últimos 90 dias',
+                '12m': 'Últimos 12 meses',
+                all: 'Todo o período'
+            };
+            const period = document.getElementById('metrics-period')?.value || '30d';
+            document.getElementById('metrics-period-label').textContent =
+                `${periodNames[period] || 'Período selecionado'} · métricas do workspace atual`;
+            error.textContent = state.metricsError;
+            error.classList.toggle('hidden', !state.metricsError);
+
+            const valores = {
+                'metric-submitted': metrics?.requests?.submitted ?? '—',
+                'metric-approved': metrics?.requests?.approved ?? '—',
+                'metric-rejected': metrics?.requests?.rejected ?? '—',
+                'metric-lead-time': metrics?.leadTime?.averageDays === null || metrics?.leadTime?.averageDays === undefined
+                    ? '—' : `${metrics.leadTime.averageDays} dias`,
+                'metric-cycle-time': metrics?.cycleTime?.averageDays === null || metrics?.cycleTime?.averageDays === undefined
+                    ? '—' : `${metrics.cycleTime.averageDays} dias`,
+                'metric-workload': metrics?.workload?.plannedItems ?? '—',
+                'metric-roadmap-progress': metrics?.roadmap?.progressPercent === null || metrics?.roadmap?.progressPercent === undefined
+                    ? '—' : `${metrics.roadmap.progressPercent}%`,
+                'metric-release-features': metrics?.roadmap?.totalFeatures ?? '—'
+            };
+            Object.entries(valores).forEach(([id, value]) => {
+                document.getElementById(id).textContent = value;
+            });
+            document.getElementById('metric-lead-sample').textContent = metrics
+                ? `${metrics.leadTime.completedItems} itens concluídos com pedido associado`
+                : '';
+            document.getElementById('metric-cycle-sample').textContent = metrics
+                ? `${metrics.cycleTime.completedItems} itens com ciclo registado`
+                : '';
+            document.getElementById('metric-workload-note').textContent = metrics
+                ? `${metrics.workload.unscheduledAssignedItems} atribuídas sem datas planeadas`
+                : '';
+            document.getElementById('metric-roadmap-sample').textContent = metrics
+                ? `${metrics.roadmap.completedFeatures} de ${metrics.roadmap.totalFeatures} funcionalidades concluídas`
+                : '';
+
+            const releases = metrics?.roadmap?.releases || [];
+            document.getElementById('metric-release-breakdown').innerHTML = releases.length
+                ? releases.map(release => `<div class="flex justify-between gap-2"><span>${esc(release.name)}</span><span>${release.features}</span></div>`).join('')
+                : '<span>Sem releases no período.</span>';
+            const teams = metrics?.workload?.teams || [];
+            document.getElementById('metric-team-breakdown').innerHTML = teams.length
+                ? teams.map(team => `<div class="flex justify-between gap-2"><span>${esc(team.name)}</span><span>${team.items}</span></div>`).join('')
+                : '<span>Sem funcionalidades planeadas por equipa neste período.</span>';
         }
 
         function renderNotifications() {
@@ -1419,6 +1499,7 @@
             if (viewId === 'sprints') loadSprints();
             if (viewId === 'dashboard') loadNotifications();
             if (viewId === 'roadmap') loadReleases();
+            if (viewId === 'roadmap') loadMetrics();
 
             // Títulos da barra superior
             const titles = {
@@ -1466,6 +1547,7 @@
             loadTeams();
             loadBacklog();
             if (state.currentView === 'roadmap') loadReleases();
+            if (state.currentView === 'roadmap') loadMetrics();
             if (state.currentView === 'sprints') loadSprints();
             const workspace = state.workspaces.find(w => w.id === wsValue);
             showToast(workspace ? `Workspace alterado para ${workspace.nome}` : 'Workspace selecionado');
