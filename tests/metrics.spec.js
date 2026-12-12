@@ -30,7 +30,9 @@ test('Métricas: filtrar por período e apresentar indicadores do workspace', as
 
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url());
+    const pathname = url.pathname;
     const method = route.request().method();
+
     const json = (body, status = 200) => route.fulfill({
       status,
       contentType: 'application/json',
@@ -41,7 +43,7 @@ test('Métricas: filtrar por período e apresentar indicadores do workspace', as
     if (url.pathname === '/api/pedidos' || url.pathname === '/api/notificacoes') return json([]);
     if (url.pathname === '/api/workspaces') return json([{ id: WORKSPACE_ID, nome: 'Workspace C9' }]);
     if (url.pathname === '/api/workspaces/membros') return json([]);
-    if (url.pathname.endsWith('/equipas')) return json([]);
+    if (/^\/api\/workspaces\/[^/]+\/equipas$/.test(pathname)) return json([]);
     if (url.pathname === '/api/backlog/history') return json([]);
     if (url.pathname === '/api/backlog') {
       return json({ items: [], options: { requests: [], teams: [], sprints: [], releases: [] } });
@@ -51,12 +53,17 @@ test('Métricas: filtrar por período e apresentar indicadores do workspace', as
       periodosConsultados.push(url.searchParams.get('period'));
       return json(metrics);
     }
+
     return json({});
   });
 
-  await page.goto(`${BASE_URL}/`);
+  await page.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('#auth-flow')).toBeHidden();
+  await expect(page.locator('#app-flow')).toBeVisible();
+
   await page.locator('#nav-roadmap').click();
+  await expect(page.locator('#page-roadmap')).toBeVisible();
+
   await expect(page.locator('#metric-submitted')).toHaveText('6');
   await expect(page.locator('#metric-approved')).toHaveText('2');
   await expect(page.locator('#metric-rejected')).toHaveText('1');
