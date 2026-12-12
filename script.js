@@ -13,6 +13,8 @@
             members: [],
             backlog: [],
             backlogOptions: { requests: [], teams: [], sprints: [], releases: [] },
+            releases: [],
+            releaseEditingId: '',
             backlogHistory: [],
             backlogHistoryError: '',
             backlogEditor: null,
@@ -155,6 +157,205 @@
             }
             await loadBacklogHistory(workspaceId);
             renderBacklog();
+        }
+
+        async function loadReleases() {
+            const workspaceId = state.currentWorkspace;
+            if (!workspaceId) {
+                state.releases = [];
+                state.backlog = [];
+                renderReleases();
+                renderRoadmapTimeline();
+                return true;
+            }
+            try {
+                const [releases, backlog] = await Promise.all([
+                    api(`/releases?workspaceId=${encodeURIComponent(workspaceId)}`),
+                    api(`/backlog?workspaceId=${encodeURIComponent(workspaceId)}`)
+                ]);
+                if (workspaceId !== state.currentWorkspace) return;
+                state.releases = releases;
+                state.backlog = backlog.items;
+                state.backlogOptions = backlog.options;
+                renderReleases();
+                renderRoadmapTimeline();
+                return true;
+            } catch (err) {
+                showToast(err.message);
+                state.releases = [];
+                renderReleases();
+                renderRoadmapTimeline();
+                return false;
+            }
+        }
+
+        const releaseStates = {
+            PLANEADA: 'Planeada',
+            EM_PROGRESSO: 'Em Progresso',
+            LANCADA: 'Lançada'
+        };
+
+        function renderReleases() {
+            const container = document.getElementById('release-list');
+            if (!container) return;
+            const manager = state.currentUser?.role === 'Gestor de Produto';
+            const createButton = document.getElementById('release-create-btn');
+            if (createButton) createButton.classList.toggle('hidden', !manager);
+            if (!state.releases.length) {
+                container.innerHTML = '<p class="rounded-lg border border-dashed border-slate-300 p-5 text-center text-xs text-slate-500">Ainda não existem releases neste workspace.</p>';
+                return;
+            }
+            container.innerHTML = state.releases.map(release => `
+                <article class="rounded-r-lg border border-slate-200 border-l-4 border-l-[#d9480f] bg-white p-3.5 space-y-2">
+                    <div class="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                            <h3 class="text-xs font-bold text-slate-800">${esc(release.name)}</h3>
+                            <p class="mt-1 text-[11px] text-slate-500">${esc(release.description || 'Sem descrição.')}</p>
+                        </div>
+                        <span class="tag">${esc(releaseStates[release.state] || release.state)}</span>
+                    </div>
+                    <p class="text-[11px] text-slate-500">Início: ${esc(release.startDate || '—')} · Lançamento previsto: ${esc(release.targetDate)}</p>
+                    <div class="flex flex-wrap gap-1">
+                        ${(release.features || []).length
+                            ? release.features.map(feature => `<span class="tag bg-orange-50 text-orange-800">${esc(feature.title)}</span>`).join('')
+                            : '<span class="text-[11px] text-slate-400">Sem funcionalidades associadas.</span>'}
+                    </div>
+                    ${manager ? `<div class="flex justify-end gap-2">
+                        <button type="button" onclick="showReleaseForm('${esc(release.id)}')" class="btn btn-outline py-1 px-2 text-[10px]" aria-label="Editar ${esc(release.name)}"><i class="fa-solid fa-pencil"></i> Editar</button>
+                        <button type="button" onclick="deleteRelease('${esc(release.id)}')" class="btn btn-outline py-1 px-2 text-[10px]" aria-label="Eliminar ${esc(release.name)}"><i class="fa-solid fa-trash"></i> Eliminar</button>
+                    </div>` : ''}
+                </article>
+            `).join('');
+        }
+
+        function renderRoadmapTimeline() {
+            const container = document.getElementById('roadmap-timeline');
+            if (!container) return;
+            const monthsCount = Number(document.getElementById('roadmap-period')?.value) || 12;
+            const type = document.getElementById('roadmap-type')?.value || 'TODOS';
+            const now = new Date();
+            const rangeStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+            const rangeEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + monthsCount, 1));
+            const rangeDays = (rangeEnd - rangeStart) / 86400000;
+            const months = Array.from({ length: monthsCount }, (_, index) =>
+                new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + index, 1))
+            );
+            const formatMonth = date => date.toLocaleDateString('pt-PT', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+            const rows = [];
+
+            state.releases.forEach(release => {
+                const releaseStart = new Date(`${release.startDate || release.targetDate}T00:00:00Z`);
+                const releaseEnd = new Date(`${release.targetDate}T00:00:00Z`);
+                const features = release.features || [];
+                if (type !== 'FUNCIONALIDADES') rows.push({
+                    title: release.name,
+                    start: releaseStart,
+                    end: releaseEnd,
+                    state: releaseStates[release.state] || release.state,
+                    kind: 'release'
+                });
+                if (type !== 'RELEASES') features.forEach(feature => rows.push({
+                    title: feature.title,
+                    start: new Date(`${feature.startDate || release.startDate || release.targetDate}T00:00:00Z`),
+                    end: new Date(`${feature.endDate || release.targetDate}T00:00:00Z`),
+                    state: ({ POR_FAZER: 'Por Fazer', EM_PROGRESSO: 'Em Progresso', FEITO: 'Concluído' })[feature.state] || feature.state,
+                    kind: 'feature'
+                }));
+            });
+
+            const visible = rows.filter(row => Number.isFinite(row.start.getTime())
+                && Number.isFinite(row.end.getTime())
+                && row.end >= rangeStart
+                && row.start < rangeEnd);
+            if (!visible.length) {
+                container.innerHTML = '<p class="rounded-lg border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500">Não existem releases ou funcionalidades planeadas para o período selecionado.</p>';
+                return;
+            }
+            const header = `
+                <div class="grid min-w-[650px] grid-cols-[180px_1fr] border-b-2 border-[#d9480f] pb-2 text-xs font-bold text-slate-800">
+                    <div>Release / Funcionalidade</div>
+                    <div class="grid text-center" style="grid-template-columns:repeat(${monthsCount},minmax(0,1fr))">
+                        ${months.map(month => `<span>${esc(formatMonth(month))}</span>`).join('')}
+                    </div>
+                </div>`;
+            const body = visible.map(row => {
+                const clippedStart = Math.max(row.start.getTime(), rangeStart.getTime());
+                const clippedEnd = Math.min(row.end.getTime() + 86400000, rangeEnd.getTime());
+                const left = Math.max(0, ((clippedStart - rangeStart.getTime()) / (rangeDays * 86400000)) * 100);
+                const width = Math.max(2, ((clippedEnd - clippedStart) / (rangeDays * 86400000)) * 100);
+                const color = row.kind === 'release'
+                    ? (row.state === 'Lançada' ? 'bg-green-600' : row.state === 'Em Progresso' ? 'bg-[#a13105]' : 'bg-[#f27f27]')
+                    : (row.state === 'Concluído' ? 'bg-green-600' : row.state === 'Em Progresso' ? 'bg-[#a13105]' : 'bg-[#f27f27]');
+                return `
+                    <div class="grid min-w-[650px] grid-cols-[180px_1fr] items-center gap-2 border-b border-slate-100 py-2">
+                        <span class="truncate text-[11px] ${row.kind === 'feature' ? 'pl-3 text-slate-600' : 'font-semibold text-slate-800'}" title="${esc(row.title)}">${row.kind === 'feature' ? '- ' : ''}${esc(row.title)}</span>
+                        <div class="relative h-8 rounded bg-slate-50" style="background-image:linear-gradient(to right,#e2e8f0 1px,transparent 1px);background-size:${100 / monthsCount}% 100%">
+                            <div class="absolute top-1 h-6 overflow-hidden rounded px-2 py-1 text-center text-[10px] font-medium text-white ${color}" style="left:${left}%;width:${Math.min(width, 100 - left)}%;min-width:36px" title="${esc(row.state)}">${esc(row.state)}</div>
+                        </div>
+                    </div>`;
+            }).join('');
+            container.innerHTML = header + body;
+        }
+
+        function showReleaseForm(releaseId = '') {
+            const form = document.getElementById('release-form-container');
+            const release = state.releases.find(item => item.id === releaseId);
+            state.releaseEditingId = release?.id || '';
+            document.getElementById('release-form-title').textContent = release ? 'Editar Release' : 'Nova Release';
+            document.getElementById('release-name').value = release?.name || '';
+            document.getElementById('release-description').value = release?.description || '';
+            document.getElementById('release-start').value = release?.startDate || '';
+            document.getElementById('release-end').value = release?.targetDate || '';
+            document.getElementById('release-status').value = release?.state || 'PLANEADA';
+            const selectedIds = new Set((release?.features || []).map(feature => feature.id));
+            const featureSelect = document.getElementById('release-features');
+            featureSelect.innerHTML = state.backlog.length
+                ? state.backlog.map(feature => `<option value="${esc(feature.id)}" ${selectedIds.has(feature.id) ? 'selected' : ''}>${esc(feature.title)}</option>`).join('')
+                : '<option value="" disabled>Não existem funcionalidades no backlog</option>';
+            form.classList.remove('hidden');
+            form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        function hideReleaseForm() {
+            document.getElementById('release-form-container')?.classList.add('hidden');
+            state.releaseEditingId = '';
+        }
+
+        async function saveRelease(event) {
+            event.preventDefault();
+            const editing = Boolean(state.releaseEditingId);
+            const body = {
+                name: document.getElementById('release-name').value.trim(),
+                description: document.getElementById('release-description').value.trim(),
+                startDate: document.getElementById('release-start').value,
+                targetDate: document.getElementById('release-end').value,
+                state: document.getElementById('release-status').value,
+                featureIds: [...document.getElementById('release-features').selectedOptions].map(option => option.value)
+            };
+            const suffix = state.releaseEditingId ? `/${encodeURIComponent(state.releaseEditingId)}` : '';
+            try {
+                await api(`/releases${suffix}?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, {
+                    method: editing ? 'PUT' : 'POST',
+                    body
+                });
+                hideReleaseForm();
+                if (await loadReleases()) showToast(editing ? 'Release atualizada.' : 'Release criada.');
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        function deleteRelease(releaseId) {
+            const release = state.releases.find(item => item.id === releaseId);
+            if (!release) return;
+            openModal('Eliminar Release', `Deseja eliminar "${release.name}"? As funcionalidades associadas não serão eliminadas.`, async () => {
+                try {
+                    await api(`/releases/${encodeURIComponent(releaseId)}?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, { method: 'DELETE' });
+                    if (await loadReleases()) showToast('Release eliminada.');
+                } catch (err) {
+                    showToast(err.message);
+                }
+            });
         }
 
         async function loadBacklogHistory(workspaceId = state.currentWorkspace) {
@@ -1217,6 +1418,7 @@
             }
             if (viewId === 'sprints') loadSprints();
             if (viewId === 'dashboard') loadNotifications();
+            if (viewId === 'roadmap') loadReleases();
 
             // Títulos da barra superior
             const titles = {
@@ -1263,6 +1465,7 @@
             });
             loadTeams();
             loadBacklog();
+            if (state.currentView === 'roadmap') loadReleases();
             if (state.currentView === 'sprints') loadSprints();
             const workspace = state.workspaces.find(w => w.id === wsValue);
             showToast(workspace ? `Workspace alterado para ${workspace.nome}` : 'Workspace selecionado');
