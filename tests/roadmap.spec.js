@@ -48,6 +48,15 @@ test('Roadmap: criar, editar e eliminar release com funcionalidades', async ({ p
     if (url.pathname === '/api/backlog') {
       return json({ items: features, options: { requests: [], teams: [], sprints: [], releases: [] } });
     }
+    if (url.pathname === '/api/metrics') {
+      return json({
+        requests: { submitted: 0, approved: 0, rejected: 0 },
+        leadTime: { averageDays: null, completedItems: 0 },
+        cycleTime: { averageDays: null, completedItems: 0 },
+        workload: { plannedItems: 0, unscheduledAssignedItems: 0, teams: [] },
+        roadmap: { progressPercent: null, completedFeatures: 0, totalFeatures: 0, releases: [] }
+      });
+    }
     if (url.pathname === '/api/releases' && method === 'GET') return json(releases);
     if (url.pathname === '/api/releases' && method === 'POST') {
       dadosCriados = request.postDataJSON();
