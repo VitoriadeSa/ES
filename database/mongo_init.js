@@ -188,6 +188,7 @@ colecao('funcionalidades', ['backlogId', 'titulo', 'estado', 'posicao'], {
 colecao('releases', ['softwareId', 'nome', 'estado'], {
   softwareId: oid,
   nome: str,
+  descricao: str,
   dataInicio: date,
   dataPrevistaLancamento: date,
   estado: EstadoRelease,
