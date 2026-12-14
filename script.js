@@ -36,7 +36,11 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             commentReplyTargets: {},
             commentEditing: null,
             commentMentionSelections: {},
-            pendingRequestSubmission: null
+            pendingRequestSubmission: null,
+            dashboardActivity: [],
+            dashboardActivityLoading: false,
+            dashboardActivityError: '',
+            dashboardActivityRequestId: 0
         };
 
         // --- LIGAÇÃO À API ---
@@ -98,6 +102,70 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 state.notifications = [];
                 renderNotifications();
             }
+        }
+
+        async function loadDashboardActivity(workspaceId = state.currentWorkspace) {
+            const requestId = ++state.dashboardActivityRequestId;
+            if (!workspaceId) {
+                state.dashboardActivity = [];
+                state.dashboardActivityLoading = false;
+                state.dashboardActivityError = '';
+                renderDashboardActivity();
+                return;
+            }
+
+            state.dashboardActivityLoading = true;
+            state.dashboardActivityError = '';
+            renderDashboardActivity();
+            try {
+                const activity = await api(`/workspaces/${encodeURIComponent(workspaceId)}/historico`);
+                if (requestId !== state.dashboardActivityRequestId || workspaceId !== state.currentWorkspace) return;
+                if (!Array.isArray(activity)) throw new Error('O servidor devolveu um histórico inválido.');
+                state.dashboardActivity = activity;
+            } catch (err) {
+                if (requestId !== state.dashboardActivityRequestId || workspaceId !== state.currentWorkspace) return;
+                state.dashboardActivity = [];
+                state.dashboardActivityError = err.message;
+            }
+            if (requestId !== state.dashboardActivityRequestId) return;
+            state.dashboardActivityLoading = false;
+            renderDashboardActivity();
+        }
+
+        function renderDashboardActivity() {
+            const container = document.getElementById('dashboard-activity');
+            if (!container) return;
+            if (state.dashboardActivityLoading) {
+                container.innerHTML = '<li class="text-xs text-slate-500">A carregar atividade...</li>';
+                return;
+            }
+            if (state.dashboardActivityError) {
+                container.innerHTML = `<li class="text-xs text-red-600">${esc(state.dashboardActivityError)}</li>`;
+                return;
+            }
+            if (!state.currentWorkspace) {
+                container.innerHTML = '<li class="text-xs text-slate-500">Selecione um workspace para consultar a atividade.</li>';
+                return;
+            }
+            if (!state.dashboardActivity.length) {
+                container.innerHTML = '<li class="text-xs text-slate-500">Não existem atividades recentes neste workspace.</li>';
+                return;
+            }
+
+            container.innerHTML = state.dashboardActivity.slice(0, 5).map(activity => {
+                const title = [activity.entidade, activity.acao].filter(Boolean).join(' · ') || 'Atividade';
+                const description = typeof activity.descricao === 'string' ? activity.descricao : '';
+                const author = activity.autor?.nome || 'Utilizador desconhecido';
+                const date = activity.dataHora ? new Date(activity.dataHora) : null;
+                const dateText = date && !Number.isNaN(date.getTime()) ? date.toLocaleString('pt-PT') : '';
+                return `
+                    <li class="rounded-md border border-slate-100 bg-slate-50 p-2.5">
+                        <p class="text-xs font-semibold text-slate-800">${esc(title)}</p>
+                        ${description ? `<p class="mt-1 whitespace-pre-line text-xs text-slate-600">${esc(description)}</p>` : ''}
+                        <p class="mt-1 text-[10px] text-slate-500">Por ${esc(author)}${dateText ? ` · ${esc(dateText)}` : ''}</p>
+                    </li>
+                `;
+            }).join('');
         }
 
         async function loadMetrics() {
@@ -1910,7 +1978,10 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 activeNav.classList.add('active');
             }
             if (viewId === 'sprints') loadSprints();
-            if (viewId === 'dashboard') loadNotifications();
+            if (viewId === 'dashboard') {
+                loadNotifications();
+                loadDashboardActivity();
+            }
             if (viewId === 'roadmap') loadReleases();
             if (viewId === 'roadmap') loadMetrics();
 
@@ -1959,6 +2030,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             });
             loadTeams();
             loadBacklog();
+            if (state.currentView === 'dashboard') loadDashboardActivity(wsValue);
             if (state.currentView === 'roadmap') loadReleases();
             if (state.currentView === 'roadmap') loadMetrics();
             if (state.currentView === 'sprints') loadSprints();
@@ -2008,6 +2080,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 renderBacklogHistory();
                 if (state.currentView === 'sprints' && previousWorkspace !== state.currentWorkspace) await loadSprints();
             }
+            if (state.currentView === 'dashboard') loadDashboardActivity();
         }
 
         async function loadTeams() {

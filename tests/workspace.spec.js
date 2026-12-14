@@ -81,6 +81,21 @@ async function autenticarComMock(
     });
   });
 
+  await page.route('**/api/workspaces/*/historico', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([{
+        id: 'activity-1',
+        entidade: 'Workspace',
+        acao: 'editar',
+        descricao: 'Nome do workspace atualizado.',
+        autor: { id: 'm-1', nome: 'João Santos' },
+        dataHora: '2026-12-14T16:00:00.000Z'
+      }])
+    });
+  });
+
   await page.route('**/api/workspaces', async (route) => {
     const method = route.request().method();
     if (method === 'GET') {
@@ -156,6 +171,8 @@ test.describe('C2 - Workspaces e Equipas (NexusEng)', () => {
     });
 
     await page.goto(`${BASE_URL}/`);
+    await expect(page.locator('#dashboard-activity')).toContainText('Nome do workspace atualizado.');
+    await expect(page.locator('#dashboard-activity')).toContainText('João Santos');
     await page.click('#nav-teams');
 
     await expect(page.locator('#page-teams')).toBeVisible();
