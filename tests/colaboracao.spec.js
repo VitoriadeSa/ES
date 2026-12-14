@@ -107,8 +107,21 @@ async function setupC7Mocks(page) {
         if (r.id !== id) return r;
         const comments = [
           ...(r.comments || []),
-          { author: MOCK_USER.email, time: 'agora', text: body.text }
+          { id: 'comment-1', author: MOCK_USER.email, time: 'agora', text: body.text, canEdit: true, canDelete: true }
         ];
+        return { ...r, comments };
+      });
+      return json(requests.find((r) => r.id === id) || {});
+    }
+
+    if (/^\/api\/pedidos\/[^/]+\/comentarios\/[^/]+$/.test(pathname) && ['PUT', 'DELETE'].includes(method)) {
+      const [, , , id, , commentId] = pathname.split('/');
+      const body = req.postDataJSON() || {};
+      requests = requests.map((r) => {
+        if (r.id !== id) return r;
+        const comments = method === 'DELETE'
+          ? r.comments.filter((comment) => comment.id !== commentId)
+          : r.comments.map((comment) => comment.id === commentId ? { ...comment, text: body.text } : comment);
         return { ...r, comments };
       });
       return json(requests.find((r) => r.id === id) || {});
@@ -143,5 +156,22 @@ test.describe('C7 - Colaboração num Workspace', () => {
     await page.fill('#comment-input-0', 'Revisto por @João Santos');
     await page.locator('#voting-cards-container button').last().click();
     await expect(page.locator('#voting-cards-container')).toContainText('Revisto por @João Santos');
+  });
+
+  test('Autor pode editar e eliminar o seu comentário', async ({ page }) => {
+    await setupC7Mocks(page);
+    await loginApp(page);
+    await page.click('#nav-voting');
+    await page.fill('#comment-input-0', 'Comentário inicial');
+    await page.locator('#voting-cards-container button').last().click();
+    await expect(page.locator('#voting-cards-container')).toContainText('Comentário inicial');
+
+    page.once('dialog', (dialog) => dialog.accept('Comentário atualizado'));
+    await page.getByRole('button', { name: 'Editar comentário' }).click();
+    await expect(page.locator('#voting-cards-container')).toContainText('Comentário atualizado');
+
+    await page.getByRole('button', { name: 'Eliminar comentário' }).click();
+    await page.click('#modal-confirm-btn');
+    await expect(page.locator('#voting-cards-container')).not.toContainText('Comentário atualizado');
   });
 });

@@ -2125,13 +2125,18 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 const card = document.createElement('div');
                 card.className = 'bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3';
                 
-                let commentsHtml = req.comments.map(c => `
+                let commentsHtml = req.comments.map((c, commentIdx) => `
                     <div class="bg-slate-50 p-2.5 rounded-md text-xs space-y-1">
                         <div class="flex justify-between font-bold text-slate-800">
                             <span>${esc(c.author)}</span>
                             <span class="text-[10px] text-slate-400 font-normal">· ${esc(c.time)}</span>
                         </div>
                         <p class="text-slate-600">${esc(c.text)}</p>
+                        ${c.canEdit || c.canDelete ? `
+                        <div class="flex justify-end gap-2">
+                            ${c.canEdit ? `<button onclick="editComment(${reqIdx}, ${commentIdx})" aria-label="Editar comentário" class="text-orange-600 hover:text-orange-800"><i class="fa-solid fa-pen"></i> Editar</button>` : ''}
+                            ${c.canDelete ? `<button onclick="deleteComment(${reqIdx}, ${commentIdx})" aria-label="Eliminar comentário" class="text-red-600 hover:text-red-800"><i class="fa-solid fa-trash"></i> Eliminar</button>` : ''}
+                        </div>` : ''}
                     </div>
                 `).join('');
 
@@ -2225,6 +2230,41 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             } catch (err) {
                 showToast(err.message);
             }
+        }
+
+        async function editComment(reqIdx, commentIdx) {
+            const req = state.requests[reqIdx];
+            const comment = req?.comments?.[commentIdx];
+            if (!req || !comment?.canEdit) return;
+            const text = window.prompt('Editar comentário', comment.text);
+            if (text === null) return;
+            try {
+                state.requests[reqIdx] = await api(`/pedidos/${encodeURIComponent(req.id)}/comentarios/${encodeURIComponent(comment.id)}`, {
+                    method: 'PUT',
+                    body: { text }
+                });
+                renderVotingCards();
+                showToast('Comentário atualizado.');
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        function deleteComment(reqIdx, commentIdx) {
+            const req = state.requests[reqIdx];
+            const comment = req?.comments?.[commentIdx];
+            if (!req || !comment?.canDelete) return;
+            openModal('Eliminar comentário', 'Deseja realmente eliminar este comentário?', async () => {
+                try {
+                    state.requests[reqIdx] = await api(`/pedidos/${encodeURIComponent(req.id)}/comentarios/${encodeURIComponent(comment.id)}`, {
+                        method: 'DELETE'
+                    });
+                    renderVotingCards();
+                    showToast('Comentário eliminado.');
+                } catch (err) {
+                    showToast(err.message);
+                }
+            });
         }
 
         function toggleDetails(id) {

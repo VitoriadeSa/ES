@@ -60,7 +60,8 @@ async function montarDTOs(pedidos, req) {
       .map((c) => toComentarioDTO(
         c,
         nomeAutor.get(String(c.autorId)) || '@Utilizador',
-        (c.mencoes || []).map((id) => nomeUtilizador.get(String(id))).filter(Boolean).map((nome) => '@' + nome)
+        (c.mencoes || []).map((id) => nomeUtilizador.get(String(id))).filter(Boolean).map((nome) => '@' + nome),
+        String(c.autorId) === req.utilizador.id
       ));
     return toPedidoDTO(pedido, {
       tags: pedido.etiquetaIds.map((id) => nomeEtiqueta.get(String(id))).filter(Boolean),
@@ -533,6 +534,73 @@ router.post('/:id/comentarios', autenticar, async (req, res, next) => {
       comentarioId: comentario._id,
     })));
     res.status(201).json((await montarDTOs([pedido], req))[0]);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT /api/pedidos/:id/comentarios/:comentarioId  { text }
+router.put('/:id/comentarios/:comentarioId', autenticar, async (req, res, next) => {
+  try {
+    const texto = String(req.body.text || '').trim();
+    if (!texto) return res.status(400).json({ error: 'O comentário não pode estar vazio.' });
+    const pedido = await pedidoOu404(req, res);
+    if (!pedido) return;
+    const comentario = await Comentario.findOne({
+      _id: req.params.comentarioId,
+      pedidoId: pedido._id,
+    });
+    if (!comentario) return res.status(404).json({ error: 'Comentário não encontrado.' });
+    if (String(comentario.autorId) !== req.utilizador.id) {
+      return res.status(403).json({ error: 'Só pode editar os seus comentários.' });
+    }
+
+    const mencionados = await utilizadoresMencionados(texto);
+    const mencoesAnteriores = new Set((comentario.mencoes || []).map(String));
+    comentario.texto = texto;
+    comentario.mencoes = mencionados.map((u) => u._id);
+    await comentario.save();
+
+    await Notificacao.deleteMany({
+      comentarioId: comentario._id,
+      tipo: 'MENCAO',
+      destinatarioId: { $nin: mencionados.map((u) => u._id) },
+    });
+    await Promise.all(mencionados
+      .filter((u) => String(u._id) !== req.utilizador.id && !mencoesAnteriores.has(String(u._id)))
+      .map((u) => criarNotificacao({
+        destinatarioId: u._id,
+        tipo: 'MENCAO',
+        mensagem: `Foi mencionado num comentário do pedido "${pedido.titulo}".`,
+        pedidoId: pedido._id,
+        comentarioId: comentario._id,
+      })));
+
+    res.json((await montarDTOs([pedido], req))[0]);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/pedidos/:id/comentarios/:comentarioId
+router.delete('/:id/comentarios/:comentarioId', autenticar, async (req, res, next) => {
+  try {
+    const pedido = await pedidoOu404(req, res);
+    if (!pedido) return;
+    const comentario = await Comentario.findOne({
+      _id: req.params.comentarioId,
+      pedidoId: pedido._id,
+    });
+    if (!comentario) return res.status(404).json({ error: 'Comentário não encontrado.' });
+    if (String(comentario.autorId) !== req.utilizador.id) {
+      return res.status(403).json({ error: 'Só pode eliminar os seus comentários.' });
+    }
+
+    await Promise.all([
+      comentario.deleteOne(),
+      Notificacao.deleteMany({ comentarioId: comentario._id }),
+    ]);
+    res.json((await montarDTOs([pedido], req))[0]);
   } catch (err) {
     next(err);
   }

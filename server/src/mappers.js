@@ -27,7 +27,7 @@ function formatarHora(data) {
   return new Date(data).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
 }
 
-function toComentarioDTO(comentario, autorNome, mencionados = []) {
+function toComentarioDTO(comentario, autorNome, mencionados = [], podeGerir = false) {
   return {
     id: String(comentario._id),
     author: autorNome,
@@ -35,6 +35,8 @@ function toComentarioDTO(comentario, autorNome, mencionados = []) {
     text: comentario.texto,
     mentions: mencionados,
     mencoes: mencionados,
+    canEdit: podeGerir,
+    canDelete: podeGerir,
   };
 }
 

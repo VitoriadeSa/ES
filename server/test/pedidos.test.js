@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { normalizarEtiquetas, construirFiltro, permissoes, escaparRegex } = require('../src/pedidosUtil');
-const { toPedidoDTO } = require('../src/mappers');
+const { toComentarioDTO, toPedidoDTO } = require('../src/mappers');
 
 test('normalizarEtiquetas limpa, tira repetidos e aceita texto separado por vírgulas', () => {
   assert.deepEqual(normalizarEtiquetas([' Segurança ', 'segurança', 'API', '']), ['Segurança', 'API']);
@@ -53,4 +53,14 @@ test('toPedidoDTO expõe etiquetas, estado traduzido e permissões', () => {
   assert.equal(dto.canEdit, true);
   assert.equal(dto.canDelete, false);
   assert.equal(dto.versions[0].number, 1);
+});
+
+test('toComentarioDTO expõe permissões de edição e eliminação apenas ao autor', () => {
+  const comentario = { _id: 'comment1', texto: 'Comentário', dataHora: new Date(0) };
+  const proprio = toComentarioDTO(comentario, '@Utilizador', [], true);
+  const alheio = toComentarioDTO(comentario, '@Utilizador');
+  assert.equal(proprio.canEdit, true);
+  assert.equal(proprio.canDelete, true);
+  assert.equal(alheio.canEdit, false);
+  assert.equal(alheio.canDelete, false);
 });

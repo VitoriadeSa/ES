@@ -7,3 +7,4 @@ server/.env.*
 !server/.env.example
 *.log
 _site/
+server/.env
