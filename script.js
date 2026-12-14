@@ -54,6 +54,11 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             }[c]));
         }
 
+        function formatDateTimePt(value) {
+            const date = value ? new Date(value) : null;
+            return date && !Number.isNaN(date.getTime()) ? date.toLocaleString('pt-PT') : '';
+        }
+
         async function api(caminho, { method = 'GET', body } = {}) {
             const headers = { 'Content-Type': 'application/json' };
             if (state.token) headers.Authorization = `Bearer ${state.token}`;
@@ -158,8 +163,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 const title = [activity.entidade, activity.acao].filter(Boolean).join(' · ') || 'Atividade';
                 const description = typeof activity.descricao === 'string' ? activity.descricao : '';
                 const author = activity.autor?.nome || 'Utilizador desconhecido';
-                const date = activity.dataHora ? new Date(activity.dataHora) : null;
-                const dateText = date && !Number.isNaN(date.getTime()) ? date.toLocaleString('pt-PT') : '';
+                const dateText = formatDateTimePt(activity.dataHora);
                 return `
                     <li class="rounded-md border border-slate-100 bg-slate-50 p-2.5">
                         <p class="text-xs font-semibold text-slate-800">${esc(title)}</p>
@@ -261,11 +265,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 const mensagem = notificacao.mensagem ?? notificacao.message ?? '';
                 const tipo = notificacao.tipo ?? notificacao.type ?? 'ALTERACAO';
                 const data = notificacao.dataHora ?? notificacao.date;
-                let hora = '';
-                if (data) {
-                    const parsed = new Date(data);
-                    if (!Number.isNaN(parsed.getTime())) hora = parsed.toLocaleString('pt-PT');
-                }
+                const hora = formatDateTimePt(data);
                 return `
                     <div class="flex items-start justify-between gap-3 rounded-md border p-2.5 ${lida ? 'border-slate-100 bg-slate-50' : 'border-orange-200 bg-orange-50'}">
                         <div class="text-xs text-slate-700">
