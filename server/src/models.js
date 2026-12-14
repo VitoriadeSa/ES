@@ -262,6 +262,7 @@ const funcionalidadeSchema = new Schema(
     backlogId: { type: ObjectId, ref: 'Backlog', required: true },
     titulo: { type: String, required: true },
     descricao: String,
+    implementacaoUrl: String,
     estado: { type: String, enum: ['POR_FAZER', 'EM_PROGRESSO', 'FEITO'], default: 'POR_FAZER', required: true },
     posicao: { type: Number, default: 0, required: true },
     pedidoId: { type: ObjectId, ref: 'Pedido' }, // pedido que a originou (opcional)

@@ -28,3 +28,16 @@ test('reinicia o ciclo se uma funcionalidade concluída for reaberta', () => {
   assert.ok(item.dataInicioReal > new Date('2026-01-02T00:00:00.000Z'));
   assert.equal(item.dataConclusao, undefined);
 });
+
+test('sincroniza o estado do Product Backlog com o estado da sprint', () => {
+  const item = { estado: 'POR_FAZER', estadoSprint: 'POR_FAZER' };
+
+  atualizarCicloFuncionalidade(item, 'estadoSprint', 'EM_DESENVOLVIMENTO');
+  assert.equal(item.estado, 'EM_PROGRESSO');
+
+  atualizarCicloFuncionalidade(item, 'estadoSprint', 'CONCLUIDO');
+  assert.equal(item.estado, 'FEITO');
+
+  atualizarCicloFuncionalidade(item, 'estadoSprint', 'EM_DESENVOLVIMENTO');
+  assert.equal(item.estado, 'EM_PROGRESSO');
+});

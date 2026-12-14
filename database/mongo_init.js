@@ -169,6 +169,7 @@ colecao('funcionalidades', ['backlogId', 'titulo', 'estado', 'posicao'], {
   backlogId: oid,            // Product Backlog a que pertence
   titulo: str,
   descricao: str,
+  implementacaoUrl: str,     // URL da implementação associada ao item
   estado: EstadoFuncionalidade,
   posicao: num,
   pedidoId: oid,             // pedido que a originou (opcional)

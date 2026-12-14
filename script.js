@@ -1007,6 +1007,17 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                     </div>
                     ${item.description ? `<p class="whitespace-pre-line leading-relaxed text-slate-600">${esc(item.description)}</p>` : ''}
                     ${item.request ? `<div class="rounded-lg bg-orange-50 px-3 py-2 text-[11px] text-orange-800"><span class="font-semibold">Pedido associado</span><p class="mt-0.5">${esc(item.request.title)}</p></div>` : ''}
+                    ${item.implementationUrl ? `<a href="${esc(item.implementationUrl)}" target="_blank" rel="noopener noreferrer" class="block break-all rounded-lg bg-blue-50 px-3 py-2 text-[11px] font-medium text-blue-700 underline">Abrir implementação</a>` : ''}
+                    ${canUpdate ? `
+                        <form id="sprint-implementation-form-${esc(item.id)}" onsubmit="saveSprintFeatureImplementation(event, '${esc(item.id)}')" class="space-y-2 rounded-lg border border-slate-100 p-3">
+                            <label for="sprint-implementation-${esc(item.id)}" class="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">Link da implementação</label>
+                            <input id="sprint-implementation-${esc(item.id)}" type="url" required maxlength="2048" value="${esc(item.implementationUrl || '')}" placeholder="https://..." class="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs">
+                            <div class="flex flex-wrap gap-2">
+                                <button type="submit" class="btn py-1.5 px-3 text-[10px]">Guardar link</button>
+                                ${item.implementationUrl ? `<button type="button" onclick="deleteSprintFeatureImplementation('${esc(item.id)}')" class="btn btn-outline py-1.5 px-3 text-[10px] text-red-600">Eliminar link</button>` : ''}
+                            </div>
+                        </form>
+                    ` : ''}
                     ${canUpdate ? `
                         <div>
                             <label class="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500" for="sprint-state-${esc(item.id)}">Estado na sprint</label>
@@ -1225,11 +1236,44 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                     body: { state: status }
                 });
                 showToast('Estado da funcionalidade atualizado.');
+                await Promise.all([loadSprintBoard(), loadBacklog()]);
+            } catch (err) {
+                showToast(err.message);
+                await Promise.all([loadSprintBoard(), loadBacklog()]);
+            }
+        }
+
+        async function saveSprintFeatureImplementation(event, featureId) {
+            event.preventDefault();
+            if (!state.selectedSprintId) return;
+            const input = document.getElementById(`sprint-implementation-${featureId}`);
+            if (!input) return;
+            try {
+                await api(sprintPath(state.selectedSprintId, `/items/${encodeURIComponent(featureId)}/implementation`), {
+                    method: 'PUT',
+                    body: { url: input.value.trim() }
+                });
+                showToast('Link de implementação guardado.');
                 await loadSprintBoard();
             } catch (err) {
                 showToast(err.message);
                 await loadSprintBoard();
             }
+        }
+
+        function deleteSprintFeatureImplementation(featureId) {
+            if (!state.selectedSprintId) return;
+            openModal('Eliminar link', 'Deseja eliminar o link de implementação desta funcionalidade?', async () => {
+                try {
+                    await api(sprintPath(state.selectedSprintId, `/items/${encodeURIComponent(featureId)}/implementation`), {
+                        method: 'DELETE'
+                    });
+                    showToast('Link de implementação eliminado.');
+                    await loadSprintBoard();
+                } catch (err) {
+                    showToast(err.message);
+                }
+            });
         }
 
         function openSprintStoryModal(featureId = '') {
@@ -1593,6 +1637,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             state.token = token;
             localStorage.setItem(TOKEN_KEY, token);
 
+            renderRoleVisibility();
             renderAccountProfile(user);
             document.getElementById('user-display-role').innerText = user.role;
             document.getElementById('header-role-badge').innerText = user.role;
@@ -1603,6 +1648,13 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             loadTags();
             loadWorkspaces();
             loadNotifications();
+        }
+
+        function renderRoleVisibility() {
+            const isProductManager = state.currentUser?.role === 'Gestor de Produto';
+            document.querySelectorAll('[data-manager-only]').forEach(element => {
+                element.classList.toggle('hidden', !isProductManager);
+            });
         }
 
         function renderAccountProfile(user) {
@@ -1704,6 +1756,10 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
 
         function navigateTo(viewId, event) {
             if (event) event.preventDefault();
+            if (viewId === 'requests-list' && state.currentUser?.role !== 'Gestor de Produto') {
+                showToast('A lista de pedidos está reservada ao Gestor de Produto.');
+                viewId = 'voting';
+            }
             
             state.currentView = viewId;
 
@@ -1781,6 +1837,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         }
 
         async function loadWorkspaces() {
+            const previousWorkspace = state.currentWorkspace;
             try {
                 state.workspaces = await api('/workspaces');
                 state.members = await api('/workspaces/membros');
@@ -1808,7 +1865,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             if (state.currentWorkspace && state.workspaces.length) {
                 loadTeams();
                 await loadBacklog();
-                if (state.currentView === 'sprints') await loadSprints();
+                if (state.currentView === 'sprints' && previousWorkspace !== state.currentWorkspace) await loadSprints();
             } else {
                 state.teams = [];
                 state.backlog = [];
@@ -1817,7 +1874,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 state.backlogHistoryError = '';
                 renderBacklog();
                 renderBacklogHistory();
-                if (state.currentView === 'sprints') await loadSprints();
+                if (state.currentView === 'sprints' && previousWorkspace !== state.currentWorkspace) await loadSprints();
             }
         }
 
@@ -2259,7 +2316,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 document.querySelectorAll('#request-backlog-features input[name="requestFeatureId"]').forEach(input => {
                     input.checked = false;
                 });
-                navigateTo('requests-list');
+                navigateTo(state.currentUser?.role === 'Gestor de Produto' ? 'requests-list' : 'voting');
                 await Promise.all([loadRequests(), loadTags(), loadBacklog()]);
             } catch (err) {
                 showToast(err.message);

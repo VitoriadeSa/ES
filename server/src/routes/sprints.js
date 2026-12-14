@@ -210,6 +210,7 @@ async function carregarBoard(sprint, software) {
     id: String(item._id),
     title: item.titulo,
     description: item.descricao || '',
+    implementationUrl: item.implementacaoUrl || '',
     state: item.estadoSprint || 'POR_FAZER',
     request: item.pedidoId ? {
       id: String(item.pedidoId._id),
@@ -760,6 +761,69 @@ router.put('/:sprintId/items/:featureId/estado', autenticar, exigirPerfil(GESTOR
     await item.save();
     await registarAlteracao(context.workspace._id, req.utilizador.id, 'Funcionalidade', 'atualizar estado', `"${item.titulo}" passou para "${req.body.state}" na sprint "${sprint.nome}"`);
     res.json({ id: String(item._id), state: item.estadoSprint });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/:sprintId/items/:featureId/implementation', autenticar, exigirPerfil(GESTOR, 'Developer'), async (req, res, next) => {
+  try {
+    const context = await contextoWorkspace(req, res);
+    if (!context) return;
+    const sprint = await sprintDoWorkspace(req, res, context.software);
+    if (!sprint) return;
+    if (!mongoose.isValidObjectId(req.params.featureId)) {
+      return res.status(400).json({ error: 'Funcionalidade inválida.' });
+    }
+    const backlog = await ProductBacklog.findOne({ softwareId: context.software._id });
+    const item = backlog
+      ? await Funcionalidade.findOne({ _id: req.params.featureId, backlogId: backlog._id, sprintId: sprint._id })
+      : null;
+    if (!item) return res.status(404).json({ error: 'Funcionalidade não encontrada nesta sprint.' });
+    const implementacao = urlImplementacaoDe(req.body.url);
+    if (implementacao.error) return res.status(400).json({ error: implementacao.error });
+
+    item.implementacaoUrl = implementacao.value;
+    await item.save();
+    await registarAlteracao(
+      context.workspace._id,
+      req.utilizador.id,
+      'Funcionalidade',
+      'atualizar implementação',
+      `Link de implementação da funcionalidade "${item.titulo}" atualizado`
+    );
+    res.json({ id: String(item._id), url: item.implementacaoUrl });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/:sprintId/items/:featureId/implementation', autenticar, exigirPerfil(GESTOR, 'Developer'), async (req, res, next) => {
+  try {
+    const context = await contextoWorkspace(req, res);
+    if (!context) return;
+    const sprint = await sprintDoWorkspace(req, res, context.software);
+    if (!sprint) return;
+    if (!mongoose.isValidObjectId(req.params.featureId)) {
+      return res.status(400).json({ error: 'Funcionalidade inválida.' });
+    }
+    const backlog = await ProductBacklog.findOne({ softwareId: context.software._id });
+    const item = backlog
+      ? await Funcionalidade.findOne({ _id: req.params.featureId, backlogId: backlog._id, sprintId: sprint._id })
+      : null;
+    if (!item) return res.status(404).json({ error: 'Funcionalidade não encontrada nesta sprint.' });
+    if (!item.implementacaoUrl) return res.status(204).send();
+
+    item.implementacaoUrl = undefined;
+    await item.save();
+    await registarAlteracao(
+      context.workspace._id,
+      req.utilizador.id,
+      'Funcionalidade',
+      'eliminar implementação',
+      `Link de implementação da funcionalidade "${item.titulo}" eliminado`
+    );
+    res.status(204).send();
   } catch (err) {
     next(err);
   }

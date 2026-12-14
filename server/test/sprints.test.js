@@ -13,6 +13,17 @@ test('estado de sprint aceita os quatro estados do board', async () => {
   await assert.doesNotReject(() => funcionalidade.validate());
 });
 
+test('item de sprint pode guardar um URL de implementação', async () => {
+  const funcionalidade = new Funcionalidade({
+    backlogId: new mongoose.Types.ObjectId(),
+    titulo: 'Exportar relatórios',
+    implementacaoUrl: 'https://github.com/acme/app/pull/42',
+  });
+
+  await assert.doesNotReject(() => funcionalidade.validate());
+  assert.equal(funcionalidade.implementacaoUrl, 'https://github.com/acme/app/pull/42');
+});
+
 test('critérios de aceitação exigem Given-When-Then pela ordem correta', async () => {
   const story = new UserStory({
     workspaceId: new mongoose.Types.ObjectId(),

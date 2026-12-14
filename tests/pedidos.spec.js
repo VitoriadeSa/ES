@@ -189,14 +189,18 @@ async function setupC4Mocks(page, user = MOCK_USER, semelhantes = []) {
   return { getSubmittedPayload: () => submittedPayload };
 }
 
-async function loginAndOpenRequests(page) {
+async function loginAndOpenPage(page, viewId, user = MOCK_USER) {
   await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
-  await page.fill('#login-email', MOCK_USER.email);
+  await page.fill('#login-email', user.email);
   await page.fill('#login-password', 'teste123');
   await page.click('#view-login button[type="submit"]');
   await expect(page.locator('#app-flow')).toBeVisible();
-  await page.click('#nav-requests-list');
-  await expect(page.locator('#page-requests-list')).toBeVisible();
+  await page.click(`#nav-${viewId}`);
+  await expect(page.locator(`#page-${viewId}`)).toBeVisible();
+}
+
+async function loginAndOpenRequests(page, user = MOCK_USER) {
+  await loginAndOpenPage(page, 'requests-list', user);
 }
 
 test.describe('C4 - Gestão de Pedidos de Funcionalidades', () => {
@@ -238,8 +242,7 @@ test.describe('C4 - Gestão de Pedidos de Funcionalidades', () => {
   test('Qualquer utilizador pode adicionar uma etiqueta; só o Gestor pode eliminá-la', async ({ page }) => {
     const user = { ...MOCK_USER, role: 'Cliente' };
     await setupC4Mocks(page, user);
-    await loginAndOpenRequests(page);
-    await page.click('#nav-submit-request');
+    await loginAndOpenPage(page, 'submit-request', user);
 
     await expect(page.locator('#request-tag-catalog [data-delete-request-tag]')).toHaveCount(0);
     await page.fill('#req-tag', 'Documentação');

@@ -36,6 +36,7 @@ const INITIAL_SPRINT_ITEMS = [
     title: 'Autenticação SSO',
     description: 'Login corporativo via SAML/OIDC',
     state: 'POR_FAZER',
+    implementationUrl: '',
     request: { id: 'req-1', title: 'Permitir acesso SSO empresarial' },
     stories: [
       {
@@ -67,9 +68,14 @@ const INITIAL_TRACEABILITY = [
 
 async function setupC6Mocks(page) {
   let sprintItems = JSON.parse(JSON.stringify(INITIAL_SPRINT_ITEMS));
+  let backlogItems = [
+    { id: 'feat-1', title: 'Autenticação SSO', state: 'POR_FAZER', position: 0 },
+    { id: 'feat-2', title: 'Exportação CSV', state: 'POR_FAZER', position: 1 }
+  ];
   let availableFeatures = JSON.parse(JSON.stringify(MOCK_AVAILABLE_FEATURES));
   let stories = JSON.parse(JSON.stringify(INITIAL_STORIES));
   let traceability = JSON.parse(JSON.stringify(INITIAL_TRACEABILITY));
+  const implementationCalls = [];
 
   await page.route('**/api/**', async (route) => {
     const request = route.request();
@@ -104,10 +110,7 @@ async function setupC6Mocks(page) {
     }
     if (pathname === '/api/backlog' && method === 'GET') {
       return fulfillJson({
-        items: [
-          { id: 'feat-1', title: 'Autenticação SSO', state: 'POR_FAZER', position: 0 },
-          { id: 'feat-2', title: 'Exportação CSV', state: 'POR_FAZER', position: 1 }
-        ],
+        items: backlogItems,
         options: { requests: [], teams: [], sprints: MOCK_SPRINTS, releases: [] }
       });
     }
@@ -123,6 +126,24 @@ async function setupC6Mocks(page) {
       return fulfillJson({ items: sprintItems, availableFeatures });
     }
 
+    if (/^\/api\/sprints\/[^/]+\/items\/[^/]+\/implementation$/.test(pathname) && method === 'PUT') {
+      const featureId = pathname.split('/')[5];
+      const body = request.postDataJSON() || {};
+      implementationCalls.push({ method, pathname, body });
+      sprintItems = sprintItems.map((item) =>
+        item.id === featureId ? { ...item, implementationUrl: body.url } : item
+      );
+      return fulfillJson({ id: featureId, url: body.url });
+    }
+
+    if (/^\/api\/sprints\/[^/]+\/items\/[^/]+\/implementation$/.test(pathname) && method === 'DELETE') {
+      const featureId = pathname.split('/')[5];
+      sprintItems = sprintItems.map((item) =>
+        item.id === featureId ? { ...item, implementationUrl: '' } : item
+      );
+      return route.fulfill({ status: 204 });
+    }
+
     if (/^\/api\/sprints\/[^/]+\/rastreabilidade$/.test(pathname) && method === 'GET') {
       return fulfillJson(traceability);
     }
@@ -131,8 +152,17 @@ async function setupC6Mocks(page) {
       const parts = pathname.split('/');
       const featureId = parts[5];
       const body = request.postDataJSON() || {};
+      const estadoBacklog = {
+        POR_FAZER: 'POR_FAZER',
+        EM_DESENVOLVIMENTO: 'EM_PROGRESSO',
+        EM_TESTES: 'EM_PROGRESSO',
+        CONCLUIDO: 'FEITO'
+      }[body.state];
       sprintItems = sprintItems.map((item) =>
         item.id === featureId ? { ...item, state: body.state } : item
+      );
+      backlogItems = backlogItems.map((item) =>
+        item.id === featureId ? { ...item, state: estadoBacklog } : item
       );
       const updated = sprintItems.find((item) => item.id === featureId);
       return fulfillJson(updated || {});
@@ -223,6 +253,7 @@ async function setupC6Mocks(page) {
 
     return fulfillJson({ ok: true });
   });
+  return { implementationCalls };
 }
 
 async function loginAndOpenSprints(page) {
@@ -249,6 +280,43 @@ test.describe('C6 - Engenharia de Requisitos de um Workspace', () => {
     await loginAndOpenSprints(page);
     await page.selectOption('#sprint-state-feat-1', 'EM_DESENVOLVIMENTO');
     await expect(page.locator('#sprint-state-feat-1')).toHaveValue('EM_DESENVOLVIMENTO');
+
+    await page.click('#nav-backlog');
+    await expect(page.locator('#backlog-board > div').nth(1)).toContainText('Autenticação SSO');
+    await expect(page.locator('#backlog-board > div').nth(2)).not.toContainText('Autenticação SSO');
+
+    await page.click('#nav-sprints');
+    await page.selectOption('#sprint-state-feat-1', 'CONCLUIDO');
+    await expect(page.locator('#sprint-state-feat-1')).toHaveValue('CONCLUIDO');
+    await page.click('#nav-backlog');
+    await expect(page.locator('#backlog-board > div').nth(2)).toContainText('Autenticação SSO');
+  });
+
+  test('Gerir o link de implementação diretamente no item da sprint', async ({ page }) => {
+    const mocks = await setupC6Mocks(page);
+    await loginAndOpenSprints(page);
+
+    const field = page.locator('#sprint-implementation-feat-1');
+    await expect(field).toBeVisible();
+    await field.fill('https://github.com/nexuseng/app/pull/202');
+    await page.locator('#sprint-implementation-form-feat-1 button[type="submit"]').click();
+    await expect.poll(() => mocks.implementationCalls.length).toBe(1);
+    expect(mocks.implementationCalls[0]).toMatchObject({
+      method: 'PUT',
+      pathname: '/api/sprints/sprint-1/items/feat-1/implementation',
+      body: { url: 'https://github.com/nexuseng/app/pull/202' }
+    });
+    await expect(page.locator('#sprint-board a[href="https://github.com/nexuseng/app/pull/202"]')).toBeVisible();
+
+    await field.fill('https://github.com/nexuseng/app/pull/203');
+    await page.locator('#sprint-implementation-form-feat-1 button[type="submit"]').click();
+    await expect(page.locator('#sprint-board a[href="https://github.com/nexuseng/app/pull/203"]')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Eliminar link' }).click();
+    await expect(page.locator('#generic-modal')).toBeVisible();
+    await page.locator('#modal-confirm-btn').click();
+    await expect(field).toHaveValue('');
+    await expect(page.locator('#sprint-board a[href^="https://github.com/"]')).toHaveCount(0);
   });
 
   test('C6-US-03: Gerar sugestao de User Story com IA e guardar', async ({ page }) => {
