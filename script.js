@@ -405,12 +405,22 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             document.getElementById('release-end').value = release?.targetDate || '';
             document.getElementById('release-status').value = release?.state || 'PLANEADA';
             const selectedIds = new Set((release?.features || []).map(feature => feature.id));
-            const featureSelect = document.getElementById('release-features');
-            featureSelect.innerHTML = state.backlog.length
-                ? state.backlog.map(feature => `<option value="${esc(feature.id)}" ${selectedIds.has(feature.id) ? 'selected' : ''}>${esc(feature.title)}</option>`).join('')
-                : '<option value="" disabled>Não existem funcionalidades no backlog</option>';
+            renderReleaseFeatureOptions(selectedIds);
             form.classList.remove('hidden');
             form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        function renderReleaseFeatureOptions(selectedIds = new Set()) {
+            const container = document.getElementById('release-feature-options');
+            if (!container) return;
+            container.innerHTML = state.backlog.length
+                ? state.backlog.map(feature => `
+                    <label class="flex cursor-pointer items-start gap-2 rounded px-2 py-1.5 hover:bg-slate-50">
+                        <input type="checkbox" name="releaseFeatureIds" value="${esc(feature.id)}" ${selectedIds.has(feature.id) ? 'checked' : ''} class="mt-0.5">
+                        <span>${esc(feature.title)}</span>
+                    </label>
+                `).join('')
+                : '<p class="px-2 py-1.5 text-slate-500">Não existem funcionalidades no backlog.</p>';
         }
 
         function hideReleaseForm() {
@@ -427,7 +437,8 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 startDate: document.getElementById('release-start').value,
                 targetDate: document.getElementById('release-end').value,
                 state: document.getElementById('release-status').value,
-                featureIds: [...document.getElementById('release-features').selectedOptions].map(option => option.value)
+                featureIds: [...document.querySelectorAll('#release-feature-options input[name="releaseFeatureIds"]:checked')]
+                    .map(input => input.value)
             };
             const suffix = state.releaseEditingId ? `/${encodeURIComponent(state.releaseEditingId)}` : '';
             try {
@@ -616,6 +627,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
 
         function renderBacklog() {
             const board = document.getElementById('backlog-board');
+            renderRequestFeatureOptions();
             if (!board) return;
             const colunas = [
                 { estado: 'POR_FAZER', titulo: 'To Do', border: 'border-[#d9480f]' },
@@ -629,9 +641,24 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 const editor = state.backlogEditor?.state === coluna.estado ? state.backlogEditor : null;
                 const cards = items.map(item => {
                     if (editor?.id === item.id) return renderBacklogEditor(item, coluna.estado);
-                    return eGestor
-                        ? `<button type="button" draggable="true" ondragstart="startBacklogDrag(event, '${esc(item.id)}')" ondragover="allowBacklogDrop(event, '${esc(item.id)}')" ondrop="dropBacklogItem(event, '${esc(item.id)}')" ondragend="endBacklogDrag()" onclick="openBacklogEditor('${esc(item.id)}')" class="w-full text-left bg-white p-3 rounded-md border-l-4 ${coluna.border} shadow-sm text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-move">${esc(item.title)}</button>`
-                        : `<div class="bg-white p-3 rounded-md border-l-4 ${coluna.border} shadow-sm text-xs font-semibold text-slate-800">${esc(item.title)}</div>`;
+                    const pedidosAssociados = item.associatedRequests || [];
+                    const itemTitle = eGestor
+                        ? `<button type="button" draggable="true" ondragstart="startBacklogDrag(event, '${esc(item.id)}')" ondragover="allowBacklogDrop(event, '${esc(item.id)}')" ondrop="dropBacklogItem(event, '${esc(item.id)}')" ondragend="endBacklogDrag()" onclick="openBacklogEditor('${esc(item.id)}')" class="w-full text-left text-xs font-semibold text-slate-800 hover:text-orange-700 cursor-move">${esc(item.title)}</button>`
+                        : `<div class="text-xs font-semibold text-slate-800">${esc(item.title)}</div>`;
+                    const requestsList = pedidosAssociados.length ? `
+                        <div class="mt-2 border-t border-slate-100 pt-2">
+                            <p class="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">Pedidos associados</p>
+                            <ul class="space-y-1.5">
+                                ${pedidosAssociados.map(request => `
+                                    <li class="rounded bg-slate-50 px-2 py-1.5">
+                                        <p class="text-[11px] font-semibold text-slate-700">${esc(request.title)}</p>
+                                        <p class="mt-0.5 whitespace-pre-wrap text-[10px] font-normal text-slate-500">${esc(request.description || '')}</p>
+                                    </li>
+                                `).join('')}
+                            </ul>
+                        </div>
+                    ` : '';
+                    return `<div class="bg-white p-3 rounded-md border-l-4 ${coluna.border} shadow-sm">${itemTitle}${requestsList}</div>`;
                 });
                 if (editor && !editor.id) cards.push(renderBacklogEditor(null, coluna.estado));
                 return `
@@ -1686,6 +1713,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             // Mostrar vista ativa
             const target = document.getElementById(`page-${viewId}`);
             if (target) target.classList.remove('hidden');
+            if (viewId === 'submit-request') renderRequestFeatureOptions();
 
             // Atualizar realce na sidebar
             document.querySelectorAll('.sidebar-item').forEach(item => {
@@ -1807,6 +1835,11 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         function renderTeams() {
             const container = document.getElementById('teams-container');
             if (!container) return;
+            const workspaceLabel = document.getElementById('teams-current-workspace');
+            if (workspaceLabel) {
+                workspaceLabel.textContent = state.workspaces.find(workspace => workspace.id === state.currentWorkspace)?.nome
+                    || 'Sem workspace selecionado';
+            }
             if (!state.teams.length) {
                 container.innerHTML = '<p class="text-xs text-slate-500">Este workspace ainda não tem equipas.</p>';
                 return;
@@ -2168,6 +2201,32 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             return String(texto || '').split(',').map(t => t.trim()).filter(Boolean);
         }
 
+        function renderRequestFeatureOptions() {
+            const container = document.getElementById('request-backlog-features');
+            if (!container) return;
+            const selectedId = state.pendingRequestSubmission?.featureId || '';
+            container.innerHTML = state.backlog.length
+                ? state.backlog.map(feature => `
+                    <label class="flex cursor-pointer items-start gap-2 rounded px-2 py-1.5 hover:bg-white">
+                        <input type="checkbox" name="requestFeatureId" value="${esc(feature.id)}" ${feature.id === selectedId ? 'checked' : ''} onchange="selectRequestFeature(this)" class="mt-0.5">
+                        <span class="min-w-0">
+                            <span class="block font-semibold text-slate-700">${esc(feature.title)}</span>
+                            ${feature.description ? `<span class="mt-0.5 block whitespace-pre-wrap text-[10px] text-slate-500">${esc(feature.description)}</span>` : ''}
+                        </span>
+                    </label>
+                `).join('')
+                : '<p class="px-2 py-1.5 text-slate-500">Não existem funcionalidades no backlog deste workspace.</p>';
+        }
+
+        function selectRequestFeature(checkbox) {
+            if (checkbox.checked) {
+                document.querySelectorAll('#request-backlog-features input[name="requestFeatureId"]').forEach(input => {
+                    if (input !== checkbox) input.checked = false;
+                });
+            }
+            clearSimilarRequestsWarning();
+        }
+
         function clearSimilarRequestsWarning() {
             state.pendingRequestSubmission = null;
             document.getElementById('similar-requests-warning')?.classList.add('hidden');
@@ -2197,8 +2256,11 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 document.getElementById('req-title').value = '';
                 document.getElementById('req-tag').value = '';
                 document.getElementById('req-desc').value = '';
+                document.querySelectorAll('#request-backlog-features input[name="requestFeatureId"]').forEach(input => {
+                    input.checked = false;
+                });
                 navigateTo('requests-list');
-                await Promise.all([loadRequests(), loadTags()]);
+                await Promise.all([loadRequests(), loadTags(), loadBacklog()]);
             } catch (err) {
                 showToast(err.message);
             }
@@ -2216,6 +2278,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 title: document.getElementById('req-title').value,
                 tags,
                 description: document.getElementById('req-desc').value,
+                featureId: document.querySelector('#request-backlog-features input[name="requestFeatureId"]:checked')?.value || '',
             };
             const button = e.currentTarget.querySelector('button[type="submit"]');
             button.disabled = true;

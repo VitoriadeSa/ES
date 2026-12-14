@@ -61,6 +61,7 @@ function toPedidoDTO(
     tag: tags[0] || '', // compatibilidade: primeira etiqueta
     tags,
     description: pedido.descricao || '',
+    featureId: pedido.funcionalidadeId ? String(pedido.funcionalidadeId) : '',
     status: ESTADO_DB_PARA_API[pedido.estado] || pedido.estado,
     authorId: String(pedido.autorId),
     author: autorNome,
