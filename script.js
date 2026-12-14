@@ -450,9 +450,10 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 const clippedEnd = Math.min(row.end.getTime() + MILLISECONDS_PER_DAY, rangeEnd.getTime());
                 const left = Math.max(0, ((clippedStart - rangeStart.getTime()) / (rangeDays * MILLISECONDS_PER_DAY)) * 100);
                 const width = Math.max(2, ((clippedEnd - clippedStart) / (rangeDays * MILLISECONDS_PER_DAY)) * 100);
-                const color = row.kind === 'release'
-                    ? (row.state === 'Lançada' ? 'bg-green-600' : row.state === 'Em Progresso' ? 'bg-[#a13105]' : 'bg-[#f27f27]')
-                    : (row.state === 'Concluído' ? 'bg-green-600' : row.state === 'Em Progresso' ? 'bg-[#a13105]' : 'bg-[#f27f27]');
+                const terminalState = row.kind === 'release' ? 'Lançada' : 'Concluído';
+                const color = row.state === terminalState
+                    ? 'bg-green-600'
+                    : row.state === 'Em Progresso' ? 'bg-[#a13105]' : 'bg-[#f27f27]';
                 return `
                     <div class="grid min-w-[650px] grid-cols-[180px_1fr] items-center gap-2 border-b border-slate-100 py-2">
                         <span class="truncate text-[11px] ${row.kind === 'feature' ? 'pl-3 text-slate-600' : 'font-semibold text-slate-800'}" title="${esc(row.title)}">${row.kind === 'feature' ? '- ' : ''}${esc(row.title)}</span>
