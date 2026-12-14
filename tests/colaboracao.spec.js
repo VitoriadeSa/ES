@@ -49,7 +49,7 @@ const INITIAL_VOTING_REQUEST = {
   comments: []
 };
 
-async function setupC7Mocks(page) {
+async function setupC7Mocks(page, notificationsStatus = 200) {
   let notifications = JSON.parse(JSON.stringify(INITIAL_NOTIFICATIONS));
   let requests = [JSON.parse(JSON.stringify(INITIAL_VOTING_REQUEST))];
   let nextCommentId = 1;
@@ -93,6 +93,7 @@ async function setupC7Mocks(page) {
     }
 
     if (pathname === '/api/notificacoes' && method === 'GET') {
+      if (notificationsStatus !== 200) return json({ error: 'Falha ao carregar notificações.' }, notificationsStatus);
       return json(notifications);
     }
 
@@ -160,6 +161,13 @@ test.describe('C7 - Colaboração num Workspace', () => {
     await expect(page.locator('#dashboard-notifications')).toContainText('@po mencionou-o no pedido #REQ-10.');
     await page.locator('#dashboard-notifications button', { hasText: 'Marcar como lida' }).click();
     await expect(page.locator('#dashboard-notifications button', { hasText: 'Marcar como lida' })).toHaveCount(0);
+  });
+
+  test('Apresenta erro quando não consegue carregar notificações', async ({ page }) => {
+    await setupC7Mocks(page, 503);
+    await loginApp(page);
+    await expect(page.locator('#dashboard-notifications')).toContainText('Falha ao carregar notificações.');
+    await expect(page.locator('#dashboard-notifications')).not.toContainText('Não existem notificações.');
   });
 
   test('C7-US-01 e C7-US-03: Comentar e mencionar membro num pedido', async ({ page }) => {

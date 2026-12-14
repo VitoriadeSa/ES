@@ -33,6 +33,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             storyFeatureOptions: [],
             sprintStorySuggestions: [],
             notifications: [],
+            notificationsError: '',
             metrics: null,
             metricsError: '',
             commentReplyTargets: {},
@@ -103,12 +104,15 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
 
         async function loadNotifications() {
             try {
-                state.notifications = await api('/notificacoes');
-                renderNotifications();
-            } catch {
+                const notifications = await api('/notificacoes');
+                if (!Array.isArray(notifications)) throw new Error('O servidor devolveu notificações inválidas.');
+                state.notifications = notifications;
+                state.notificationsError = '';
+            } catch (err) {
                 state.notifications = [];
-                renderNotifications();
+                state.notificationsError = err.message;
             }
+            renderNotifications();
         }
 
         async function loadDashboardActivity(workspaceId = state.currentWorkspace) {
@@ -255,7 +259,10 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         function renderNotifications() {
             const container = document.getElementById('dashboard-notifications');
             if (!container) return;
-            
+            if (state.notificationsError) {
+                container.innerHTML = `<p role="alert" class="text-xs text-red-600">Não foi possível carregar notificações: ${esc(state.notificationsError)}</p>`;
+                return;
+            }
             if (!state.notifications.length) {
                 container.innerHTML = '<p class="text-xs text-slate-500">Não existem notificações.</p>';
                 return;
