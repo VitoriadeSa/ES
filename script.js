@@ -3040,10 +3040,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             });
         }
 
-        function toggleDetails(id) {
-            const el = document.getElementById(id);
-            if (el) el.classList.toggle('hidden');
-        }
+        
 
         // --- SISTEMA DE UTILS (MODAL & TOASTS) ---
 
