@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const {
   Pedido, Etiqueta, Voto, Comentario, Utilizador, ProductBacklog, Funcionalidade, MembroEquipa, Notificacao,
   Software, Equipa,
@@ -182,6 +183,7 @@ async function pedidoOu404(req, res) {
 // Cria (ou obtém) o Product Backlog do software e acrescenta-lhe uma funcionalidade
 // nascida do pedido aprovado (C4-US-05). Não duplica se já existir.
 async function criarFuncionalidadeDoPedido(software, pedido) {
+  if (pedido.funcionalidadeId) return;
   if (await Funcionalidade.exists({ pedidoId: pedido._id })) return;
   let backlog = await ProductBacklog.findOne({ softwareId: software._id });
   if (!backlog) backlog = await ProductBacklog.create({ softwareId: software._id });
@@ -342,7 +344,7 @@ router.get('/:id', autenticar, async (req, res, next) => {
   }
 });
 
-// POST /api/pedidos  { title, description, tags: [..] }   (também aceita tag: "texto")
+// POST /api/pedidos  { title, description, tags: [..], featureId? }   (também aceita tag: "texto")
 router.post('/', autenticar, async (req, res, next) => {
   try {
     const titulo = String(req.body.title || '').trim();
@@ -352,6 +354,21 @@ router.post('/', autenticar, async (req, res, next) => {
     if (tags === null) return res.status(400).json({ error: MSG_ETIQUETAS });
 
     const software = await softwareAtual();
+    const featureId = req.body.featureId;
+    if (featureId !== undefined && featureId !== null && featureId !== ''
+      && (typeof featureId !== 'string' || !mongoose.isValidObjectId(featureId))) {
+      return res.status(400).json({ error: 'Funcionalidade inválida.' });
+    }
+    let funcionalidade;
+    if (featureId) {
+      const backlog = await ProductBacklog.findOne({ softwareId: software._id });
+      funcionalidade = backlog
+        ? await Funcionalidade.findOne({ _id: featureId, backlogId: backlog._id })
+        : null;
+      if (!funcionalidade) {
+        return res.status(400).json({ error: 'A funcionalidade selecionada não pertence ao workspace ativo.' });
+      }
+    }
     if (await existeTitulo(software._id, titulo)) {
       return res.status(409).json({ error: 'Já existe um pedido com este título.' });
     }
@@ -360,6 +377,7 @@ router.post('/', autenticar, async (req, res, next) => {
     const pedido = await Pedido.create({
       softwareId: software._id,
       autorId: req.utilizador.id,
+      funcionalidadeId: funcionalidade?._id,
       titulo,
       descricao,
       estado: 'PENDENTE',
