@@ -153,11 +153,13 @@ test.describe('C2 - Workspaces e Equipas (NexusEng)', () => {
 
     await expect(page.locator('#page-teams')).toBeVisible();
     await expect(page.locator('#teams-workspace-select')).toHaveValue('ws-alpha');
+    await expect(page.locator('#teams-current-workspace')).toHaveText('Alpha');
     await expect(page.locator('#teams-container')).toContainText('Equipa 1');
     await expect(page.locator('#teams-container')).toContainText('João Santos');
 
     await page.selectOption('#teams-workspace-select', 'ws-beta');
     await expect(page.locator('#toast-container')).toContainText(/workspace alterado para beta/i);
+    await expect(page.locator('#teams-current-workspace')).toHaveText('Beta');
     await expect(page.locator('#teams-container')).toContainText('Equipa Beta');
     await expect(page.locator('#teams-container')).toContainText('Ana Ferreira');
   });
