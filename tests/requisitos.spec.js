@@ -66,15 +66,16 @@ const INITIAL_TRACEABILITY = [
   }
 ];
 
-async function setupC6Mocks(page) {
+async function setupC6Mocks(page, user = MOCK_USER) {
   let sprintItems = JSON.parse(JSON.stringify(INITIAL_SPRINT_ITEMS));
   let backlogItems = [
-    { id: 'feat-1', title: 'Autenticação SSO', state: 'POR_FAZER', position: 0 },
+    { id: 'feat-1', title: 'Autenticação SSO', description: 'Login corporativo via SAML/OIDC', state: 'POR_FAZER', position: 0 },
     { id: 'feat-2', title: 'Exportação CSV', state: 'POR_FAZER', position: 1 }
   ];
   let availableFeatures = JSON.parse(JSON.stringify(MOCK_AVAILABLE_FEATURES));
   let stories = JSON.parse(JSON.stringify(INITIAL_STORIES));
   let traceability = JSON.parse(JSON.stringify(INITIAL_TRACEABILITY));
+  let personas = [];
   const implementationCalls = [];
 
   await page.route('**/api/**', async (route) => {
@@ -91,10 +92,10 @@ async function setupC6Mocks(page) {
       });
 
     if (pathname === '/api/auth/login' && method === 'POST') {
-      return fulfillJson({ token: 'mock-jwt-token', user: MOCK_USER });
+      return fulfillJson({ token: 'mock-jwt-token', user });
     }
     if (pathname === '/api/auth/me' && method === 'GET') {
-      return fulfillJson({ user: MOCK_USER });
+      return fulfillJson({ user });
     }
     if (pathname === '/api/pedidos' && method === 'GET') {
       return fulfillJson([]);
@@ -124,6 +125,15 @@ async function setupC6Mocks(page) {
 
     if (/^\/api\/sprints\/[^/]+\/board$/.test(pathname) && method === 'GET') {
       return fulfillJson({ items: sprintItems, availableFeatures });
+    }
+    if (pathname === '/api/sprints/personas' && method === 'GET') {
+      return fulfillJson(personas);
+    }
+    if (pathname === '/api/sprints/personas' && method === 'POST') {
+      const body = request.postDataJSON() || {};
+      const persona = { id: `persona-${personas.length + 1}`, name: body.name, description: body.description };
+      personas = [...personas, persona];
+      return fulfillJson(persona, 201);
     }
 
     if (/^\/api\/sprints\/[^/]+\/items\/[^/]+\/implementation$/.test(pathname) && method === 'PUT') {
@@ -256,9 +266,9 @@ async function setupC6Mocks(page) {
   return { implementationCalls };
 }
 
-async function loginAndOpenSprints(page) {
+async function loginAndOpenSprints(page, user = MOCK_USER) {
   await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
-  await page.fill('#login-email', MOCK_USER.email);
+  await page.fill('#login-email', user.email);
   await page.fill('#login-password', 'teste123');
   await page.click('#view-login button[type="submit"]');
   await expect(page.locator('#app-flow')).toBeVisible();
@@ -318,6 +328,63 @@ test.describe('C6 - Engenharia de Requisitos de um Workspace', () => {
     await expect(field).toHaveValue('');
     await expect(page.locator('#sprint-board a[href^="https://github.com/"]')).toHaveCount(0);
   });
+
+  test('Criar uma persona no board sem recorrer ao Ollama', async ({ page }) => {
+    await setupC6Mocks(page);
+    await loginAndOpenSprints(page);
+
+    await page.click('#persona-create-btn');
+    await expect(page.locator('#persona-modal')).toBeVisible();
+    await page.fill('#persona-name', 'Gestora de projeto');
+    await page.fill('#persona-description', 'Coordena as entregas e acompanha o progresso.');
+    await page.click('#persona-form button[type="submit"]');
+
+    await expect(page.locator('#persona-modal')).toBeHidden();
+    await expect(page.locator('#workspace-personas')).toContainText('Gestora de projeto');
+    await expect(page.locator('#workspace-personas')).toContainText('Coordena as entregas');
+  });
+
+  for (const user of [
+    { id: 'user-client-1', email: 'cliente@nexuseng.pt', role: 'Cliente' },
+    { id: 'user-dev-1', email: 'developer@nexuseng.pt', role: 'Developer' }
+  ]) {
+    test(`${user.role} consulta os backlogs sem permissões de edição indevidas`, async ({ page }) => {
+      await setupC6Mocks(page, user);
+      await loginAndOpenSprints(page, user);
+
+      await page.click('#nav-backlog');
+      await expect(page.locator('#backlog-board')).toContainText('Autenticação SSO');
+      await expect(page.locator('#backlog-board')).toContainText('Login corporativo via SAML/OIDC');
+      await expect(page.locator('#backlog-title')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Adicionar funcionalidade a To Do' })).toHaveCount(0);
+
+      await page.click('#nav-sprints');
+      await expect(page.locator('#sprint-board')).toContainText('Login corporativo via SAML/OIDC');
+      await expect(page.locator('#sprint-create-btn')).toBeHidden();
+      await expect(page.locator('#sprint-edit-btn')).toBeHidden();
+      await expect(page.locator('#sprint-delete-btn')).toBeHidden();
+      await expect(page.locator('#sprint-feature-assignment')).toBeHidden();
+      await expect(page.locator('#persona-create-btn')).toBeHidden();
+      await expect(page.locator('#user-story-create-btn')).toBeHidden();
+      await expect(page.locator('#workspace-story-text-story-1')).toHaveAttribute('readonly', '');
+      await expect(page.locator('#workspace-story-criteria-story-1')).toHaveAttribute('readonly', '');
+      await expect(page.locator('#workspace-story-implementation-impl-1')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Associar URL' })).toHaveCount(0);
+
+      if (user.role === 'Cliente') {
+        await expect(page.locator('#sprint-state-feat-1')).toHaveCount(0);
+        await expect(page.locator('#sprint-implementation-feat-1')).toHaveCount(0);
+      } else {
+        await expect(page.locator('#sprint-state-feat-1')).toBeVisible();
+        await expect(page.locator('#sprint-implementation-feat-1')).toBeVisible();
+        await page.selectOption('#sprint-state-feat-1', 'EM_DESENVOLVIMENTO');
+        await expect(page.locator('#sprint-state-feat-1')).toHaveValue('EM_DESENVOLVIMENTO');
+        await page.locator('#sprint-implementation-feat-1').fill('https://github.com/nexuseng/app/pull/303');
+        await page.locator('#sprint-implementation-form-feat-1 button[type="submit"]').click();
+        await expect(page.locator('#sprint-board a[href="https://github.com/nexuseng/app/pull/303"]')).toBeVisible();
+      }
+    });
+  }
 
   test('C6-US-03: Gerar sugestao de User Story com IA e guardar', async ({ page }) => {
     await setupC6Mocks(page);

@@ -26,6 +26,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             sprintItems: [],
             sprintTraceability: [],
             userStories: [],
+            personas: [],
             storyFeatureOptions: [],
             sprintStorySuggestions: [],
             notifications: [],
@@ -658,7 +659,23 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                             </ul>
                         </div>
                     ` : '';
-                    return `<div class="bg-white p-3 rounded-md border-l-4 ${coluna.border} shadow-sm">${itemTitle}${requestsList}</div>`;
+                    const details = [
+                        item.teamName && `Equipa: ${item.teamName}`,
+                        item.impact && `Impacto: ${item.impact}`,
+                        item.effort && `Esforço: ${item.effort}`,
+                        item.releaseName && `Release: ${item.releaseName}`,
+                        item.sprintName && `Sprint: ${item.sprintName}`,
+                        item.startDate && `Início: ${item.startDate}`,
+                        item.endDate && `Fim: ${item.endDate}`,
+                        item.dependencies?.length && `Dependências: ${item.dependencies.map(dependency => dependency.title).join(', ')}`
+                    ].filter(Boolean);
+                    return `
+                        <article class="space-y-2 rounded-md border-l-4 ${coluna.border} bg-white p-3 shadow-sm">
+                            ${itemTitle}
+                            <p class="whitespace-pre-line text-[11px] leading-relaxed text-slate-600">${esc(item.description || 'Sem descrição.')}</p>
+                            ${details.length ? `<div class="space-y-0.5 border-t border-slate-100 pt-2 text-[10px] text-slate-500">${details.map(detail => `<p>${esc(detail)}</p>`).join('')}</div>` : ''}
+                            ${requestsList}
+                        </article>`;
                 });
                 if (editor && !editor.id) cards.push(renderBacklogEditor(null, coluna.estado));
                 return `
@@ -843,14 +860,16 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 state.sprintItems = [];
                 state.sprintTraceability = [];
                 state.userStories = [];
+                state.personas = [];
                 state.storyFeatureOptions = [];
                 renderSprintControls();
                 renderSprintBoard();
                 renderSprintTraceability();
                 renderWorkspaceStories();
+                renderWorkspacePersonas();
                 return;
             }
-            await loadWorkspaceStories(workspaceId);
+            await Promise.all([loadWorkspaceStories(workspaceId), loadPersonas(workspaceId)]);
             try {
                 const data = await api(sprintPath());
                 if (workspaceId !== state.currentWorkspace) return;
@@ -895,6 +914,24 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 renderWorkspaceStories();
                 showToast(err.message);
             }
+        }
+
+        async function loadPersonas(workspaceId = state.currentWorkspace) {
+            if (!workspaceId) {
+                state.personas = [];
+                renderWorkspacePersonas();
+                return;
+            }
+            try {
+                const personas = await api(`/sprints/personas?workspaceId=${encodeURIComponent(workspaceId)}`);
+                if (workspaceId !== state.currentWorkspace) return;
+                state.personas = personas;
+            } catch (err) {
+                if (workspaceId !== state.currentWorkspace) return;
+                state.personas = [];
+                showToast(err.message);
+            }
+            renderWorkspacePersonas();
         }
 
         async function loadSprintBoard() {
@@ -1028,7 +1065,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                     ` : ''}
                     <div class="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
                         <span class="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] text-slate-600">${(item.stories || []).length} User Stories</span>
-                        ${canUpdate ? `<button type="button" onclick="openSprintStoryModal('${esc(item.id)}')" class="rounded-lg border border-orange-200 px-2.5 py-1.5 text-[10px] font-semibold text-orange-700 hover:bg-orange-50">+ User Story</button>` : ''}
+                        ${canManage ? `<button type="button" onclick="openSprintStoryModal('${esc(item.id)}')" class="rounded-lg border border-orange-200 px-2.5 py-1.5 text-[10px] font-semibold text-orange-700 hover:bg-orange-50">+ User Story</button>` : ''}
                     </div>
                     ${(item.stories || []).length ? `<div class="max-h-24 space-y-1 overflow-y-auto border-l-2 border-slate-200 pl-2">${item.stories.map(story => `<p class="line-clamp-2 text-[10px] leading-relaxed text-slate-500">${esc(story.text)}</p>`).join('')}</div>` : ''}
                     ${canManage ? `<button type="button" onclick="removeFeatureFromSprint('${esc(item.id)}')" class="text-[10px] font-medium text-red-600 hover:underline">Remover da sprint</button>` : ''}
@@ -1048,7 +1085,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         function renderWorkspaceStories() {
             const container = document.getElementById('workspace-user-stories');
             if (!container) return;
-            const canEdit = Boolean(state.currentWorkspace) && ['Gestor de Produto', 'Developer'].includes(state.currentUser?.role);
+            const canEdit = Boolean(state.currentWorkspace) && state.currentUser?.role === 'Gestor de Produto';
             const createButton = document.getElementById('user-story-create-btn');
             if (createButton) createButton.classList.toggle('hidden', !canEdit);
             if (!state.userStories.length) {
@@ -1064,8 +1101,8 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                     </div>
                 `).join('');
                 const implementations = (story.implementations || []).map(implementation => {
-                    return implementation.id && implementation.url && /^https?:\/\//i.test(implementation.url)
-                        ? `
+                    if (!implementation.id || !implementation.url || !/^https?:\/\//i.test(implementation.url)) return '';
+                    return canEdit ? `
                             <div class="flex flex-col gap-2 sm:flex-row">
                                 <form class="flex min-w-0 flex-1 gap-2" onsubmit="updateWorkspaceStoryImplementation(event, '${esc(story.id)}', '${esc(implementation.id)}')">
                                     <input id="workspace-story-implementation-${esc(implementation.id)}" name="url" type="url" required value="${esc(implementation.url)}" class="min-w-0 flex-1 rounded-lg border border-slate-200 p-2 text-[10px]">
@@ -1073,7 +1110,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                                 </form>
                                 <button type="button" onclick="deleteWorkspaceStoryImplementation('${esc(story.id)}', '${esc(implementation.id)}')" class="btn btn-outline py-1.5 text-[10px] text-red-600">Eliminar URL</button>
                             </div>`
-                        : '';
+                        : `<a class="block break-all text-[10px] text-blue-700 underline" href="${esc(implementation.url)}" target="_blank" rel="noopener noreferrer">${esc(implementation.url)}</a>`;
                 }).join('');
                 return `
                     <article class="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -1118,6 +1155,56 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             }).join('');
         }
 
+        function renderWorkspacePersonas() {
+            const container = document.getElementById('workspace-personas');
+            if (!container) return;
+            const canCreate = Boolean(state.currentWorkspace) && state.currentUser?.role === 'Gestor de Produto';
+            const createButton = document.getElementById('persona-create-btn');
+            if (createButton) createButton.classList.toggle('hidden', !canCreate);
+            container.innerHTML = state.personas.length
+                ? state.personas.map(persona => `
+                    <article class="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                        <h5 class="text-xs font-semibold text-slate-800">${esc(persona.name)}</h5>
+                        <p class="mt-1 whitespace-pre-line text-[11px] text-slate-600">${esc(persona.description || 'Sem descrição.')}</p>
+                    </article>
+                `).join('')
+                : '<p class="text-xs text-slate-500">Ainda não existem personas neste workspace.</p>';
+        }
+
+        function openPersonaModal() {
+            if (state.currentUser?.role !== 'Gestor de Produto') return;
+            document.getElementById('persona-form').reset();
+            document.getElementById('persona-modal').classList.remove('hidden');
+            document.getElementById('persona-modal').classList.add('flex');
+            document.getElementById('persona-name').focus();
+        }
+
+        function closePersonaModal() {
+            const modal = document.getElementById('persona-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+            document.getElementById('persona-form').reset();
+        }
+
+        async function savePersona(event) {
+            event.preventDefault();
+            if (state.currentUser?.role !== 'Gestor de Produto' || !state.currentWorkspace) return;
+            const name = document.getElementById('persona-name').value.trim();
+            const description = document.getElementById('persona-description').value.trim();
+            try {
+                const persona = await api(`/sprints/personas?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, {
+                    method: 'POST',
+                    body: { name, description }
+                });
+                state.personas = [...state.personas, persona].sort((a, b) => a.name.localeCompare(b.name));
+                renderWorkspacePersonas();
+                closePersonaModal();
+                showToast('Persona criada com sucesso.');
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
         function renderSprintTraceability() {
             const body = document.getElementById('sprint-traceability-body');
             if (!body) return;
@@ -1144,6 +1231,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         }
 
         function openSprintModal(id = '') {
+            if (state.currentUser?.role !== 'Gestor de Produto') return;
             const sprint = state.sprints.find(item => item.id === id);
             const form = document.getElementById('sprint-form');
             form.reset();
@@ -1277,6 +1365,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         }
 
         function openSprintStoryModal(featureId = '') {
+            if (state.currentUser?.role !== 'Gestor de Produto') return;
             const item = state.sprintItems.find(feature => feature.id === featureId)
                 || state.backlog.find(feature => feature.id === featureId);
             state.sprintStorySuggestions = [];
@@ -1892,6 +1981,9 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         function renderTeams() {
             const container = document.getElementById('teams-container');
             if (!container) return;
+            const eGestor = state.currentUser?.role === 'Gestor de Produto';
+            const createButton = document.getElementById('team-create-btn');
+            if (createButton) createButton.classList.toggle('hidden', !eGestor);
             const workspaceLabel = document.getElementById('teams-current-workspace');
             if (workspaceLabel) {
                 workspaceLabel.textContent = state.workspaces.find(workspace => workspace.id === state.currentWorkspace)?.nome
@@ -1901,7 +1993,6 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 container.innerHTML = '<p class="text-xs text-slate-500">Este workspace ainda não tem equipas.</p>';
                 return;
             }
-            const eGestor = state.currentUser?.role === 'Gestor de Produto';
             container.innerHTML = state.teams.map(team => `
                 <div class="p-4 border-l-4 border-l-[#d9480f] border border-slate-200 rounded-r-lg space-y-3 bg-white">
                     <div class="flex justify-between items-center">
@@ -2008,7 +2099,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         }
 
         async function createTeam() {
-            if (!state.currentWorkspace) return;
+            if (state.currentUser?.role !== 'Gestor de Produto' || !state.currentWorkspace) return;
             const nome = window.prompt('Nome da nova equipa');
             if (!nome) return;
             try {

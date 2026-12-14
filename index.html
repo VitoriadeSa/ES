@@ -599,9 +599,9 @@
                             <div class="flex flex-wrap items-center gap-2">
                                 <label for="sprint-select" class="text-xs font-bold text-slate-700">Sprint:</label>
                                 <select id="sprint-select" onchange="selectSprint(this.value)" class="min-w-40 rounded-md border border-slate-200 bg-white p-2 text-xs"></select>
-                                <button id="sprint-create-btn" type="button" onclick="openSprintModal()" class="btn py-2 px-3"><i class="fa-solid fa-plus"></i> Criar</button>
-                                <button id="sprint-edit-btn" type="button" onclick="openSprintModal(state.selectedSprintId)" class="btn btn-outline py-2 px-3" disabled><i class="fa-solid fa-pencil"></i> Editar</button>
-                                <button id="sprint-delete-btn" type="button" onclick="deleteSprint(state.selectedSprintId)" class="btn btn-outline py-2 px-3 text-red-600" disabled><i class="fa-solid fa-trash"></i> Eliminar</button>
+                                <button id="sprint-create-btn" type="button" onclick="openSprintModal()" class="btn hidden py-2 px-3"><i class="fa-solid fa-plus"></i> Criar</button>
+                                <button id="sprint-edit-btn" type="button" onclick="openSprintModal(state.selectedSprintId)" class="btn btn-outline hidden py-2 px-3" disabled><i class="fa-solid fa-pencil"></i> Editar</button>
+                                <button id="sprint-delete-btn" type="button" onclick="deleteSprint(state.selectedSprintId)" class="btn btn-outline hidden py-2 px-3 text-red-600" disabled><i class="fa-solid fa-trash"></i> Eliminar</button>
                             </div>
                         </div>
                         <div id="sprint-feature-assignment" class="hidden flex flex-wrap items-center gap-2">
@@ -620,7 +620,16 @@
                                 <h3 class="text-sm font-bold text-slate-800">User Stories e Critérios de Aceitação</h3>
                                 <p class="mt-1 text-xs text-slate-500">Independentes das sprints; a associação a uma funcionalidade é opcional.</p>
                             </div>
-                            <button id="user-story-create-btn" type="button" onclick="openSprintStoryModal()" class="btn py-2 px-3"><i class="fa-solid fa-plus"></i> Nova User Story</button>
+                            <button id="user-story-create-btn" type="button" onclick="openSprintStoryModal()" class="btn hidden py-2 px-3"><i class="fa-solid fa-plus"></i> Nova User Story</button>
+                        </div>
+                        <div class="space-y-2 border-b border-slate-100 pb-4">
+                            <div class="flex items-center justify-between gap-2">
+                                <h4 class="text-xs font-bold text-slate-700">Personas</h4>
+                                <button id="persona-create-btn" type="button" onclick="openPersonaModal()" class="btn hidden py-1.5 px-3 text-[10px]"><i class="fa-solid fa-plus"></i> Nova Persona</button>
+                            </div>
+                            <div id="workspace-personas" class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                <p class="text-xs text-slate-400">A carregar personas...</p>
+                            </div>
                         </div>
                         <div id="workspace-user-stories" class="grid grid-cols-1 gap-3 lg:grid-cols-2">
                             <p class="text-xs text-slate-400">A carregar User Stories...</p>
@@ -723,6 +732,32 @@
                             <button id="sprint-story-generate-btn" type="button" onclick="generateSprintStoryDraft()" class="btn btn-outline"><i class="fa-solid fa-wand-magic-sparkles"></i> Gerar User Story</button>
                             <button id="sprint-criteria-generate-btn" type="button" onclick="generateSprintStoryCriteria()" class="btn btn-outline"><i class="fa-solid fa-wand-magic-sparkles"></i> Gerar critérios</button>
                             <button type="submit" class="btn">Guardar User Story</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div id="persona-modal" role="dialog" aria-modal="true" aria-labelledby="persona-modal-title" class="fixed inset-0 z-[60] hidden items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
+                    <form id="persona-form" onsubmit="savePersona(event)" class="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl">
+                        <div class="flex items-start justify-between border-b border-slate-100 px-6 py-4">
+                            <div>
+                                <h2 id="persona-modal-title" class="text-base font-bold text-slate-800">Nova Persona</h2>
+                                <p class="mt-1 text-xs text-slate-500">Defina o perfil e as necessidades desta persona.</p>
+                            </div>
+                            <button type="button" onclick="closePersonaModal()" class="rounded-lg p-2 text-slate-400 hover:bg-slate-100" aria-label="Fechar"><i class="fa-solid fa-xmark"></i></button>
+                        </div>
+                        <div class="space-y-3 px-6 py-5">
+                            <div>
+                                <label for="persona-name" class="mb-1 block text-xs font-semibold text-slate-700">Nome</label>
+                                <input id="persona-name" required maxlength="100" class="w-full rounded-lg border border-slate-200 p-2.5 text-sm" placeholder="Ex.: Gestora de projeto">
+                            </div>
+                            <div>
+                                <label for="persona-description" class="mb-1 block text-xs font-semibold text-slate-700">Descrição e necessidades</label>
+                                <textarea id="persona-description" maxlength="2000" rows="4" class="w-full rounded-lg border border-slate-200 p-2.5 text-sm" placeholder="Descreva os objetivos, contexto e necessidades da persona."></textarea>
+                            </div>
+                        </div>
+                        <div class="flex justify-end gap-2 border-t border-slate-100 bg-slate-50 px-6 py-4">
+                            <button type="button" onclick="closePersonaModal()" class="btn btn-outline">Cancelar</button>
+                            <button type="submit" class="btn">Guardar Persona</button>
                         </div>
                     </form>
                 </div>
@@ -888,7 +923,7 @@
                     <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
                         <div class="flex justify-between items-center border-b pb-2">
                             <h2 class="text-xs font-bold text-slate-800">Equipas do Workspace <span class="font-normal text-slate-500">— <span id="teams-current-workspace">Sem workspace selecionado</span></span></h2>
-                                <button id="team-create-btn" onclick="createTeam()" class="btn"><i class="fa-solid fa-plus"></i> Nova Equipa</button>
+                                <button id="team-create-btn" onclick="createTeam()" class="btn hidden"><i class="fa-solid fa-plus"></i> Nova Equipa</button>
                         </div>
                             <div id="teams-container" class="space-y-3">
                                 <p class="text-xs text-slate-500">A carregar equipas...</p>
