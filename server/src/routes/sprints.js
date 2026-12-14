@@ -379,6 +379,54 @@ router.post('/personas', autenticar, exigirPerfil(GESTOR), async (req, res, next
   }
 });
 
+router.put('/personas/:personaId', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
+  try {
+    const context = await contextoWorkspace(req, res);
+    if (!context) return;
+    if (!mongoose.isValidObjectId(req.params.personaId)) {
+      return res.status(400).json({ error: 'Persona inválida.' });
+    }
+    const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+    const description = typeof req.body.description === 'string' ? req.body.description.trim() : '';
+    if (!name) return res.status(400).json({ error: 'O nome da persona é obrigatório.' });
+    if (name.length > 100) return res.status(400).json({ error: 'O nome da persona não pode exceder 100 caracteres.' });
+    if (description.length > 2000) return res.status(400).json({ error: 'A descrição da persona não pode exceder 2000 caracteres.' });
+    const persona = await Persona.findOne({ _id: req.params.personaId, softwareId: context.software._id });
+    if (!persona) return res.status(404).json({ error: 'Persona não encontrada neste workspace.' });
+
+    persona.nome = name;
+    persona.descricao = description;
+    await persona.save();
+    await registarAlteracao(context.workspace._id, req.utilizador.id, 'Persona', 'editar', `Persona "${name}" atualizada`);
+    res.json({
+      id: String(persona._id),
+      name: persona.nome,
+      description: persona.descricao || '',
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/personas/:personaId', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
+  try {
+    const context = await contextoWorkspace(req, res);
+    if (!context) return;
+    if (!mongoose.isValidObjectId(req.params.personaId)) {
+      return res.status(400).json({ error: 'Persona inválida.' });
+    }
+    const persona = await Persona.findOne({ _id: req.params.personaId, softwareId: context.software._id });
+    if (!persona) return res.status(404).json({ error: 'Persona não encontrada neste workspace.' });
+
+    await UserStory.updateMany({ personaId: persona._id }, { $unset: { personaId: 1 } });
+    await persona.deleteOne();
+    await registarAlteracao(context.workspace._id, req.utilizador.id, 'Persona', 'eliminar', `Persona "${persona.nome}" eliminada`);
+    res.status(204).send();
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/user-stories', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
     const context = await contextoWorkspace(req, res);

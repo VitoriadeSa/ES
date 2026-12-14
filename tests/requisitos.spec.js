@@ -75,7 +75,9 @@ async function setupC6Mocks(page, user = MOCK_USER) {
   let availableFeatures = JSON.parse(JSON.stringify(MOCK_AVAILABLE_FEATURES));
   let stories = JSON.parse(JSON.stringify(INITIAL_STORIES));
   let traceability = JSON.parse(JSON.stringify(INITIAL_TRACEABILITY));
-  let personas = [];
+  let personas = [
+    { id: 'persona-1', name: 'Utilizador frequente', description: 'Usa a plataforma todos os dias.' }
+  ];
   const implementationCalls = [];
 
   await page.route('**/api/**', async (route) => {
@@ -134,6 +136,19 @@ async function setupC6Mocks(page, user = MOCK_USER) {
       const persona = { id: `persona-${personas.length + 1}`, name: body.name, description: body.description };
       personas = [...personas, persona];
       return fulfillJson(persona, 201);
+    }
+    if (/^\/api\/sprints\/personas\/[^/]+$/.test(pathname) && method === 'PUT') {
+      const personaId = pathname.split('/').pop();
+      const body = request.postDataJSON() || {};
+      personas = personas.map(persona =>
+        persona.id === personaId ? { ...persona, name: body.name, description: body.description } : persona
+      );
+      return fulfillJson(personas.find(persona => persona.id === personaId) || {});
+    }
+    if (/^\/api\/sprints\/personas\/[^/]+$/.test(pathname) && method === 'DELETE') {
+      const personaId = pathname.split('/').pop();
+      personas = personas.filter(persona => persona.id !== personaId);
+      return route.fulfill({ status: 204 });
     }
 
     if (/^\/api\/sprints\/[^/]+\/items\/[^/]+\/implementation$/.test(pathname) && method === 'PUT') {
@@ -329,7 +344,7 @@ test.describe('C6 - Engenharia de Requisitos de um Workspace', () => {
     await expect(page.locator('#sprint-board a[href^="https://github.com/"]')).toHaveCount(0);
   });
 
-  test('Criar uma persona no board sem recorrer ao Ollama', async ({ page }) => {
+  test('Criar, editar e eliminar uma persona sem recorrer ao Ollama', async ({ page }) => {
     await setupC6Mocks(page);
     await loginAndOpenSprints(page);
 
@@ -342,6 +357,19 @@ test.describe('C6 - Engenharia de Requisitos de um Workspace', () => {
     await expect(page.locator('#persona-modal')).toBeHidden();
     await expect(page.locator('#workspace-personas')).toContainText('Gestora de projeto');
     await expect(page.locator('#workspace-personas')).toContainText('Coordena as entregas');
+
+    await page.click('#persona-edit-persona-2');
+    await expect(page.locator('#persona-modal-title')).toHaveText('Editar Persona');
+    await page.fill('#persona-name', 'Gestora de produto');
+    await page.fill('#persona-description', 'Define prioridades e acompanha resultados.');
+    await page.click('#persona-save-btn');
+    await expect(page.locator('#workspace-personas')).toContainText('Gestora de produto');
+    await expect(page.locator('#workspace-personas')).toContainText('Define prioridades');
+
+    await page.click('#persona-delete-persona-2');
+    await expect(page.locator('#generic-modal')).toBeVisible();
+    await page.locator('#modal-confirm-btn').click();
+    await expect(page.locator('#workspace-personas')).not.toContainText('Gestora de produto');
   });
 
   for (const user of [
@@ -365,6 +393,9 @@ test.describe('C6 - Engenharia de Requisitos de um Workspace', () => {
       await expect(page.locator('#sprint-delete-btn')).toBeHidden();
       await expect(page.locator('#sprint-feature-assignment')).toBeHidden();
       await expect(page.locator('#persona-create-btn')).toBeHidden();
+      await expect(page.locator('#workspace-personas')).toContainText('Utilizador frequente');
+      await expect(page.locator('[id^="persona-edit-"]')).toHaveCount(0);
+      await expect(page.locator('[id^="persona-delete-"]')).toHaveCount(0);
       await expect(page.locator('#user-story-create-btn')).toBeHidden();
       await expect(page.locator('#workspace-story-text-story-1')).toHaveAttribute('readonly', '');
       await expect(page.locator('#workspace-story-criteria-story-1')).toHaveAttribute('readonly', '');
