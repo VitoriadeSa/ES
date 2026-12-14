@@ -1,6 +1,7 @@
 const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         const TOKEN_KEY = 'nexuseng_token';
         const DASHBOARD_ACTIVITY_LIMIT = 5;
+        const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
 
         const state = {
             currentUser: null,
@@ -404,7 +405,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             const now = new Date();
             const rangeStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
             const rangeEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + monthsCount, 1));
-            const rangeDays = (rangeEnd - rangeStart) / 86400000;
+            const rangeDays = (rangeEnd - rangeStart) / MILLISECONDS_PER_DAY;
             const months = Array.from({ length: monthsCount }, (_, index) =>
                 new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + index, 1))
             );
@@ -448,9 +449,9 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 </div>`;
             const body = visible.map(row => {
                 const clippedStart = Math.max(row.start.getTime(), rangeStart.getTime());
-                const clippedEnd = Math.min(row.end.getTime() + 86400000, rangeEnd.getTime());
-                const left = Math.max(0, ((clippedStart - rangeStart.getTime()) / (rangeDays * 86400000)) * 100);
-                const width = Math.max(2, ((clippedEnd - clippedStart) / (rangeDays * 86400000)) * 100);
+                const clippedEnd = Math.min(row.end.getTime() + MILLISECONDS_PER_DAY, rangeEnd.getTime());
+                const left = Math.max(0, ((clippedStart - rangeStart.getTime()) / (rangeDays * MILLISECONDS_PER_DAY)) * 100);
+                const width = Math.max(2, ((clippedEnd - clippedStart) / (rangeDays * MILLISECONDS_PER_DAY)) * 100);
                 const color = row.kind === 'release'
                     ? (row.state === 'Lançada' ? 'bg-green-600' : row.state === 'Em Progresso' ? 'bg-[#a13105]' : 'bg-[#f27f27]')
                     : (row.state === 'Concluído' ? 'bg-green-600' : row.state === 'Em Progresso' ? 'bg-[#a13105]' : 'bg-[#f27f27]');
