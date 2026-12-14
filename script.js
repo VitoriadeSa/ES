@@ -2791,10 +2791,15 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             input.focus();
         }
 
-        function renderCommentMentionInput(inputId, listId, reqIdx, value, rows = 2) {
+        function renderCommentMentionInput({ requestIndex, value, commentIndex = null }) {
+            const editing = commentIndex !== null;
+            const suffix = editing ? `${requestIndex}-${commentIndex}` : requestIndex;
+            const inputId = editing ? `comment-edit-input-${suffix}` : `comment-input-${suffix}`;
+            const listId = editing ? `comment-edit-mentions-${suffix}` : `comment-mentions-${suffix}`;
+            const rows = editing ? 3 : 2;
             return `
                 <div class="relative min-w-0 flex-1">
-                    <textarea id="${inputId}" rows="${rows}" placeholder="Escreva aqui. Use @ para selecionar um membro do workspace." oninput="updateCommentMentions(event, ${reqIdx}, '${listId}')" class="w-full p-2 border border-slate-200 rounded-md text-xs outline-none focus:border-orange-500">${esc(value)}</textarea>
+                    <textarea id="${inputId}" rows="${rows}" placeholder="Escreva aqui. Use @ para selecionar um membro do workspace." oninput="updateCommentMentions(event, ${requestIndex}, '${listId}')" class="w-full p-2 border border-slate-200 rounded-md text-xs outline-none focus:border-orange-500">${esc(value)}</textarea>
                     <div id="${listId}" class="hidden absolute z-20 top-full left-0 right-0 max-h-48 overflow-y-auto rounded-md border border-slate-200 bg-white shadow-lg"></div>
                 </div>
             `;
@@ -2811,7 +2816,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                         </div>
                     ` : ''}
                     <div class="flex items-end gap-2">
-                        ${renderCommentMentionInput(`comment-input-${reqIdx}`, `comment-mentions-${reqIdx}`, reqIdx, '', 2)}
+                        ${renderCommentMentionInput({ requestIndex: reqIdx, value: '' })}
                         <button type="button" onclick="addComment(${reqIdx})" aria-label="${isReply ? 'Enviar resposta' : 'Enviar comentário'}" class="btn px-3"><i class="fa-solid fa-paper-plane"></i></button>
                     </div>
                 </div>
@@ -2826,11 +2831,13 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 visited.add(comment.id);
                 const commentIdx = comments.indexOf(comment);
                 const editing = state.commentEditing?.commentId === comment.id;
-                const editInputId = `comment-edit-input-${reqIdx}-${commentIdx}`;
-                const editListId = `comment-edit-mentions-${reqIdx}-${commentIdx}`;
                 const body = editing
                     ? `<form onsubmit="saveEditedComment(event, ${reqIdx}, ${commentIdx})" class="space-y-2">
-                           ${renderCommentMentionInput(editInputId, editListId, reqIdx, comment.text, 3)}
+                           ${renderCommentMentionInput({
+                               requestIndex: reqIdx,
+                               value: comment.text,
+                               commentIndex: commentIdx
+                           })}
                            <div class="flex justify-end gap-2">
                                <button type="button" onclick="cancelEditComment()" class="px-2 py-1 text-slate-600 hover:text-slate-900">Cancelar</button>
                                <button type="submit" class="btn px-3 py-1">Guardar</button>
