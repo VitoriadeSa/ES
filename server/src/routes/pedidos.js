@@ -7,6 +7,7 @@ const { GESTOR, autenticar, exigirPerfil } = require('../auth');
 const { softwareAtual, registarAlteracao } = require('../servicos');
 const { gerarJsonOllama, tratarErroOllama } = require('../ollama');
 const {
+  refFromId,
   ESTADO_API_PARA_DB,
   TIPO_VOTO_API_PARA_DB,
   toPedidoDTO,
@@ -21,6 +22,8 @@ const {
   construirPromptPrioridades,
   validarSugestoes,
   MAX_PEDIDOS_IA,
+  construirPromptPedidosSemelhantes,
+  validarPedidosSemelhantes,
 } = require('../pedidosUtil');
 
 const router = express.Router();
@@ -244,6 +247,87 @@ router.get('/etiquetas', autenticar, async (req, res, next) => {
     res.json(etiquetas.map((e) => ({ id: String(e._id), nome: e.nome, total: total.get(String(e._id)) || 0 })));
   } catch (err) {
     next(err);
+  }
+});
+
+// POST /api/pedidos/etiquetas { name } — qualquer utilizador autenticado pode criar etiquetas
+router.post('/etiquetas', autenticar, async (req, res, next) => {
+  try {
+    if (typeof req.body.name !== 'string') {
+      return res.status(400).json({ error: 'Indique uma etiqueta válida (até 30 caracteres).' });
+    }
+    const nomes = normalizarEtiquetas([req.body.name]);
+    if (!nomes || nomes.length !== 1) return res.status(400).json({ error: 'Indique uma etiqueta válida (até 30 caracteres).' });
+    const software = await softwareAtual();
+    const regex = new RegExp(`^${escaparRegex(nomes[0])}$`, 'i');
+    let etiqueta = await Etiqueta.findOne({ softwareId: software._id, nome: regex });
+    if (etiqueta) return res.json({ id: String(etiqueta._id), nome: etiqueta.nome, total: 0 });
+
+    etiqueta = await Etiqueta.create({ softwareId: software._id, nome: nomes[0] });
+    res.status(201).json({ id: String(etiqueta._id), nome: etiqueta.nome, total: 0 });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/pedidos/etiquetas/:id — só o Gestor de Produto pode remover etiquetas globais
+router.delete('/etiquetas/:id', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
+  try {
+    const software = await softwareAtual();
+    const etiqueta = await Etiqueta.findOne({ _id: req.params.id, softwareId: software._id });
+    if (!etiqueta) return res.status(404).json({ error: 'Etiqueta não encontrada.' });
+
+    await Pedido.updateMany(
+      { softwareId: software._id, etiquetaIds: etiqueta._id },
+      { $pull: { etiquetaIds: etiqueta._id } }
+    );
+    await etiqueta.deleteOne();
+    await registarAlteracao(
+      software.workspaceId,
+      req.utilizador.id,
+      'Etiqueta',
+      'eliminar',
+      `Etiqueta "${etiqueta.nome}" eliminada`
+    );
+    res.status(204).send();
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/pedidos/semelhantes { title, description, tags }
+// Compara o rascunho com pedidos do mesmo software antes da submissão.
+router.post('/semelhantes', autenticar, async (req, res, next) => {
+  try {
+    const title = String(req.body.title || '').trim();
+    const description = String(req.body.description || '').trim();
+    const tags = etiquetasDoCorpo(req.body);
+    if (!title) return res.status(400).json({ error: 'O título é obrigatório.' });
+    if (tags === null) return res.status(400).json({ error: MSG_ETIQUETAS });
+
+    const software = await softwareAtual();
+    const existentes = await Pedido.find({ softwareId: software._id })
+      .sort({ dataCriacao: -1 })
+      .limit(MAX_PEDIDOS_IA);
+    if (!existentes.length) return res.json({ semelhantes: [] });
+
+    const etiquetaIds = [...new Set(existentes.flatMap((pedido) => pedido.etiquetaIds.map(String)))];
+    const etiquetas = await Etiqueta.find({ _id: { $in: etiquetaIds } }, 'nome');
+    const nomeEtiqueta = new Map(etiquetas.map((etiqueta) => [String(etiqueta._id), etiqueta.nome]));
+    const candidatos = existentes.map((pedido) => ({
+      id: String(pedido._id),
+      ref: refFromId(pedido._id),
+      title: pedido.titulo,
+      description: pedido.descricao || '',
+      tags: pedido.etiquetaIds.map((id) => nomeEtiqueta.get(String(id))).filter(Boolean),
+    }));
+    const prompt = construirPromptPedidosSemelhantes({ title, description, tags }, candidatos);
+    const resposta = await gerarJsonOllama(prompt);
+    const semelhantes = validarPedidosSemelhantes(resposta, candidatos);
+    if (!semelhantes) return res.status(502).json({ error: 'O Ollama devolveu uma lista de pedidos semelhantes inválida.' });
+    res.json({ semelhantes });
+  } catch (err) {
+    tratarErroOllama(err, res, next);
   }
 });
 

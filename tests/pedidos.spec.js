@@ -13,8 +13,8 @@ const MOCK_WORKSPACES = [
 ];
 
 const INITIAL_TAGS = [
-  { nome: 'API', count: 1 },
-  { nome: 'Segurança', count: 1 }
+  { id: 'tag-api', nome: 'API', total: 1 },
+  { id: 'tag-security', nome: 'Segurança', total: 1 }
 ];
 
 const INITIAL_REQUESTS = [
@@ -40,7 +40,7 @@ const INITIAL_REQUESTS = [
   }
 ];
 
-async function setupC4Mocks(page) {
+async function setupC4Mocks(page, user = MOCK_USER, semelhantes = []) {
   let requests = JSON.parse(JSON.stringify(INITIAL_REQUESTS));
   let tags = JSON.parse(JSON.stringify(INITIAL_TAGS));
 
@@ -54,10 +54,10 @@ async function setupC4Mocks(page) {
       route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
 
     if (pathname === '/api/auth/login' && method === 'POST') {
-      return json({ token: 'mock-jwt-token', user: MOCK_USER });
+      return json({ token: 'mock-jwt-token', user });
     }
     if (pathname === '/api/auth/me' && method === 'GET') {
-      return json({ user: MOCK_USER });
+      return json({ user });
     }
     if (pathname === '/api/workspaces' && method === 'GET') {
       return json(MOCK_WORKSPACES);
@@ -79,6 +79,28 @@ async function setupC4Mocks(page) {
     }
     if (pathname === '/api/pedidos/etiquetas' && method === 'GET') {
       return json(tags);
+    }
+    if (pathname === '/api/pedidos/etiquetas' && method === 'POST') {
+      const body = req.postDataJSON() || {};
+      let tag = tags.find(existing => existing.nome.toLowerCase() === String(body.name).toLowerCase());
+      if (!tag) {
+        tag = { id: `tag-${tags.length + 1}`, nome: body.name, total: 0 };
+        tags.push(tag);
+      }
+      return json(tag, 201);
+    }
+    if (/^\/api\/pedidos\/etiquetas\/[^/]+$/.test(pathname) && method === 'DELETE') {
+      const tagId = pathname.split('/').pop();
+      const tag = tags.find(existing => existing.id === tagId);
+      tags = tags.filter(existing => existing.id !== tagId);
+      requests = requests.map(request => ({
+        ...request,
+        tags: (request.tags || []).filter(name => name !== tag?.nome)
+      }));
+      return route.fulfill({ status: 204 });
+    }
+    if (pathname === '/api/pedidos/semelhantes' && method === 'POST') {
+      return json({ semelhantes });
     }
 
     if (pathname === '/api/pedidos' && method === 'GET') {
@@ -112,7 +134,7 @@ async function setupC4Mocks(page) {
         myVote: null,
         canVote: false,
         voteReason: 'Não pode votar no seu próprio pedido.',
-        author: MOCK_USER.email,
+        author: user.email,
         status: 'PENDING',
         canDecide: true,
         canEdit: true,
@@ -123,7 +145,7 @@ async function setupC4Mocks(page) {
       requests = [...requests, created];
       for (const t of created.tags) {
         if (!tags.some((existing) => existing.nome === t)) {
-          tags.push({ nome: t, count: 1 });
+          tags.push({ id: `tag-${tags.length + 1}`, nome: t, total: 1 });
         }
       }
       return json(created, 201);
@@ -183,6 +205,52 @@ test.describe('C4 - Gestão de Pedidos de Funcionalidades', () => {
 
     await expect(page.locator('#page-requests-list')).toBeVisible();
     await expect(page.locator('#table-pending-body')).toContainText('Exportar Relatório PDF');
+  });
+
+  test('Qualquer utilizador pode adicionar uma etiqueta; só o Gestor pode eliminá-la', async ({ page }) => {
+    const user = { ...MOCK_USER, role: 'Cliente' };
+    await setupC4Mocks(page, user);
+    await loginAndOpenRequests(page);
+    await page.click('#nav-submit-request');
+
+    await expect(page.locator('#request-tag-catalog [data-delete-request-tag]')).toHaveCount(0);
+    await page.fill('#req-tag', 'Documentação');
+    await page.getByRole('button', { name: 'Adicionar etiqueta' }).click();
+    await expect(page.locator('#request-tag-catalog [data-add-request-tag="Documentação"]')).toBeVisible();
+    await expect(page.locator('#request-tag-catalog [data-delete-request-tag]')).toHaveCount(0);
+  });
+
+  test('Gestor de Produto pode eliminar uma etiqueta existente', async ({ page }) => {
+    await setupC4Mocks(page);
+    await loginAndOpenRequests(page);
+    await page.click('#nav-submit-request');
+
+    await page.locator('#request-tag-catalog [data-delete-request-tag="tag-api"]').click();
+    await expect(page.locator('#generic-modal')).toBeVisible();
+    await page.click('#modal-confirm-btn');
+    await expect(page.locator('#request-tag-catalog [data-add-request-tag="API"]')).toHaveCount(0);
+    await expect(page.locator('#table-pending-body')).not.toContainText('API');
+  });
+
+  test('Submissão alerta sobre pedidos semelhantes e só cria após confirmação', async ({ page }) => {
+    await setupC4Mocks(page, MOCK_USER, [{
+      id: 'req-1',
+      ref: '#REQ-1',
+      title: 'Login SSO Empresarial',
+      justification: 'Ambos pedem integração de autenticação única.'
+    }]);
+    await loginAndOpenRequests(page);
+    await page.click('#nav-submit-request');
+    await page.fill('#req-title', 'Integração de autenticação única');
+    await page.fill('#req-desc', 'Adicionar autenticação SSO para a equipa.');
+    await page.click('#page-submit-request button[type="submit"]');
+
+    await expect(page.locator('#similar-requests-warning')).toBeVisible();
+    await expect(page.locator('#similar-requests-warning')).toContainText('Login SSO Empresarial');
+    await expect(page.locator('#page-submit-request')).toBeVisible();
+    await page.getByRole('button', { name: 'Submeter mesmo assim' }).click();
+    await expect(page.locator('#page-requests-list')).toBeVisible();
+    await expect(page.locator('#table-pending-body')).toContainText('Integração de autenticação única');
   });
 
   test('C4-US-02: Pesquisar e filtrar pedidos', async ({ page }) => {

@@ -33,7 +33,8 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             metricsError: '',
             commentReplyTargets: {},
             commentEditing: null,
-            commentMentionSelections: {}
+            commentMentionSelections: {},
+            pendingRequestSubmission: null
         };
 
         // --- LIGAÇÃO À API ---
@@ -1423,6 +1424,87 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             });
             const lista = document.getElementById('tag-options');
             if (lista) lista.innerHTML = state.tags.map(t => `<option value="${esc(t.nome)}"></option>`).join('');
+            renderRequestTagCatalog();
+        }
+
+        function renderRequestTagCatalog() {
+            const container = document.getElementById('request-tag-catalog');
+            if (!container) return;
+            const eGestor = state.currentUser?.role === 'Gestor de Produto';
+            container.innerHTML = state.tags.length
+                ? state.tags.map(tag => `
+                    <span class="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 text-xs">
+                        <button type="button" data-add-request-tag="${esc(tag.nome)}" class="px-2.5 py-1 hover:bg-orange-50 rounded-l-full">
+                            ${esc(tag.nome)} <span class="text-slate-400">(${Number(tag.total) || 0})</span>
+                        </button>
+                        ${eGestor ? `<button type="button" data-delete-request-tag="${esc(tag.id)}" aria-label="Eliminar etiqueta ${esc(tag.nome)}" class="px-2 py-1 text-red-600 hover:bg-red-50 rounded-r-full"><i class="fa-solid fa-xmark"></i></button>` : ''}
+                    </span>
+                `).join('')
+                : '<span class="text-[10px] text-slate-400">Ainda não existem etiquetas.</span>';
+            container.onclick = event => {
+                const addButton = event.target.closest('[data-add-request-tag]');
+                if (addButton) {
+                    addRequestTagToDraft(addButton.dataset.addRequestTag);
+                    return;
+                }
+                const deleteButton = event.target.closest('[data-delete-request-tag]');
+                if (deleteButton) deleteExistingTag(deleteButton.dataset.deleteRequestTag);
+            };
+        }
+
+        function addRequestTagToDraft(nome) {
+            const input = document.getElementById('req-tag');
+            const atuais = splitTags(input.value);
+            if (atuais.some(tag => tag.toLocaleLowerCase() === nome.toLocaleLowerCase())) return;
+            if (atuais.length >= 5) {
+                showToast('Um pedido pode ter no máximo 5 etiquetas.');
+                return;
+            }
+            input.value = [...atuais, nome].join(', ');
+            clearSimilarRequestsWarning();
+        }
+
+        async function addRequestTag() {
+            const input = document.getElementById('req-tag');
+            const nomes = splitTags(input.value);
+            if (nomes.length !== 1) {
+                showToast('Escreva uma única etiqueta para a adicionar ao catálogo.');
+                return;
+            }
+            try {
+                const etiqueta = await api('/pedidos/etiquetas', {
+                    method: 'POST',
+                    body: { name: nomes[0] }
+                });
+                await loadTags();
+                addRequestTagToDraft(etiqueta.nome);
+                showToast('Etiqueta adicionada ao catálogo.');
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        function deleteExistingTag(id) {
+            const etiqueta = state.tags.find(tag => tag.id === id);
+            if (!etiqueta || state.currentUser?.role !== 'Gestor de Produto') return;
+            clearSimilarRequestsWarning();
+            openModal(
+                'Eliminar etiqueta',
+                `A etiqueta "${etiqueta.nome}" será removida de todos os pedidos. Pretende continuar?`,
+                async () => {
+                    try {
+                        await api(`/pedidos/etiquetas/${encodeURIComponent(id)}`, { method: 'DELETE' });
+                        const input = document.getElementById('req-tag');
+                        input.value = splitTags(input.value)
+                            .filter(tag => tag.toLocaleLowerCase() !== etiqueta.nome.toLocaleLowerCase())
+                            .join(', ');
+                        await Promise.all([loadTags(), loadRequests()]);
+                        showToast('Etiqueta eliminada.');
+                    } catch (err) {
+                        showToast(err.message);
+                    }
+                }
+            );
         }
 
         // --- PESQUISA E FILTRAGEM (C4-US-03) ---
@@ -2086,28 +2168,91 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             return String(texto || '').split(',').map(t => t.trim()).filter(Boolean);
         }
 
-        async function handleCreateRequest(e) {
-            e.preventDefault();
-            const title = document.getElementById('req-title').value;
-            const tags = splitTags(document.getElementById('req-tag').value);
-            const desc = document.getElementById('req-desc').value;
+        function clearSimilarRequestsWarning() {
+            state.pendingRequestSubmission = null;
+            document.getElementById('similar-requests-warning')?.classList.add('hidden');
+            const list = document.getElementById('similar-requests-list');
+            if (list) list.innerHTML = '';
+        }
 
+        function showSimilarRequestsWarning(message, semelhantes, falhou = false) {
+            const warning = document.getElementById('similar-requests-warning');
+            const messageElement = document.getElementById('similar-requests-message');
+            const list = document.getElementById('similar-requests-list');
+            const continueButton = document.getElementById('similar-requests-continue');
+            messageElement.textContent = message;
+            list.innerHTML = semelhantes.map(request => `
+                <li><strong>${esc(request.ref)} ${esc(request.title)}</strong>${request.justification ? ` — ${esc(request.justification)}` : ''}</li>
+            `).join('');
+            continueButton.textContent = falhou ? 'Submeter sem verificação' : 'Submeter mesmo assim';
+            warning.classList.remove('hidden');
+            warning.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        async function createRequest(payload) {
             try {
-                await api('/pedidos', {
-                    method: 'POST',
-                    body: { title, tags, description: desc }
-                });
+                await api('/pedidos', { method: 'POST', body: payload });
+                clearSimilarRequestsWarning();
                 showToast('Pedido submetido com sucesso!');
-
                 document.getElementById('req-title').value = '';
                 document.getElementById('req-tag').value = '';
                 document.getElementById('req-desc').value = '';
-
                 navigateTo('requests-list');
                 await Promise.all([loadRequests(), loadTags()]);
             } catch (err) {
                 showToast(err.message);
             }
+        }
+
+        async function handleCreateRequest(e) {
+            e.preventDefault();
+            const tags = splitTags(document.getElementById('req-tag').value);
+            const nomesUnicos = new Set(tags.map(tag => tag.toLocaleLowerCase()));
+            if (nomesUnicos.size > 5 || tags.some(tag => tag.length > 30)) {
+                showToast('Etiquetas inválidas (máximo 5, até 30 caracteres cada).');
+                return;
+            }
+            const payload = {
+                title: document.getElementById('req-title').value,
+                tags,
+                description: document.getElementById('req-desc').value,
+            };
+            const button = e.currentTarget.querySelector('button[type="submit"]');
+            button.disabled = true;
+            try {
+                const { semelhantes } = await api('/pedidos/semelhantes', {
+                    method: 'POST',
+                    body: payload
+                });
+                if (semelhantes.length) {
+                    state.pendingRequestSubmission = payload;
+                    showSimilarRequestsWarning('Encontrámos pedidos que podem ser semelhantes:', semelhantes);
+                } else {
+                    await createRequest(payload);
+                }
+            } catch (err) {
+                state.pendingRequestSubmission = payload;
+                showSimilarRequestsWarning(
+                    `Não foi possível verificar pedidos semelhantes: ${err.message}`,
+                    [],
+                    true
+                );
+            } finally {
+                button.disabled = false;
+            }
+        }
+
+        async function continueRequestSubmission() {
+            const payload = state.pendingRequestSubmission;
+            if (!payload) return;
+            state.pendingRequestSubmission = null;
+            document.getElementById('similar-requests-warning')?.classList.add('hidden');
+            await createRequest(payload);
+        }
+
+        function cancelSimilarRequestSubmission() {
+            clearSimilarRequestsWarning();
+            document.getElementById('req-title').focus();
         }
 
         // --- EDITAR PEDIDO E ETIQUETAS (C4-US-02 e C4-US-04) ---
