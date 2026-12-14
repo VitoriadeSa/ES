@@ -536,6 +536,14 @@
                                 <div id="request-tag-catalog" class="flex flex-wrap gap-2"></div>
                             </div>
 
+                            <fieldset class="space-y-1">
+                                <legend class="block text-xs font-semibold text-slate-700">Funcionalidade do Product Backlog (opcional)</legend>
+                                <div id="request-backlog-features" class="max-h-40 space-y-1 overflow-y-auto rounded-md border border-slate-200 bg-slate-50 p-2 text-xs">
+                                    <p class="text-slate-500">A carregar funcionalidades...</p>
+                                </div>
+                                <p class="text-[10px] text-slate-500">Pode associar este pedido a uma funcionalidade.</p>
+                            </fieldset>
+
                             <div class="space-y-1">
                                 <label class="block text-xs font-semibold text-slate-700">Descrição Detalhada</label>
                                 <textarea id="req-desc" required rows="4" oninput="clearSimilarRequestsWarning()" placeholder="Descreva os requisitos funcionais e detalhes técnicos..." class="w-full p-2.5 border border-slate-200 rounded-md text-xs outline-none focus:border-orange-500 transition"></textarea>
@@ -782,9 +790,8 @@
 								<textarea id="release-description" rows="2" class="w-full p-2 border border-slate-300 rounded-md text-xs"></textarea>
 							</div>
 							<div>
-								<label for="release-features" class="block text-xs font-semibold text-slate-700 mb-1">Funcionalidades</label>
-								<select id="release-features" multiple size="5" class="w-full p-2 border border-slate-300 rounded-md text-xs bg-white"></select>
-								<span class="mt-1 block text-[11px] text-slate-500">Utiliza Ctrl (Windows) ou Cmd (Mac) para selecionar várias.</span>
+								<p id="release-features-label" class="block text-xs font-semibold text-slate-700 mb-1">Funcionalidades</p>
+								<div id="release-feature-options" role="group" aria-labelledby="release-features-label" class="max-h-40 space-y-1 overflow-y-auto rounded-md border border-slate-300 bg-white p-2 text-xs"></div>
 							</div>
 							<div class="flex flex-wrap gap-3">
 								<div class="flex-1 min-w-[150px]">
@@ -880,7 +887,7 @@
                     <!-- Teams -->
                     <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
                         <div class="flex justify-between items-center border-b pb-2">
-                            <h2 class="text-xs font-bold text-slate-800">Equipas do Workspace</h2>
+                            <h2 class="text-xs font-bold text-slate-800">Equipas do Workspace <span class="font-normal text-slate-500">— <span id="teams-current-workspace">Sem workspace selecionado</span></span></h2>
                                 <button id="team-create-btn" onclick="createTeam()" class="btn"><i class="fa-solid fa-plus"></i> Nova Equipa</button>
                         </div>
                             <div id="teams-container" class="space-y-3">

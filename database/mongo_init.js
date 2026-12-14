@@ -108,6 +108,7 @@ colecao('etiquetas', ['softwareId', 'nome'], {
 colecao('pedidos', ['softwareId', 'autorId', 'titulo', 'estado', 'dataCriacao'], {
   softwareId: oid,
   autorId: oid,
+  funcionalidadeId: oid,     // funcionalidade opcional associada ao pedido
   titulo: str,
   descricao: str,
   estado: EstadoPedido,
@@ -246,6 +247,7 @@ db.votos.createIndex({ pedidoId: 1, utilizadorId: 1 }, { unique: true });      /
 db.pedidos.createIndex({ softwareId: 1, estado: 1 });                          // listas Pendentes/Aprovados/Rejeitados
 db.pedidos.createIndex({ autorId: 1 });                                        // "ver só os meus pedidos"
 db.pedidos.createIndex({ etiquetaIds: 1 });                                    // filtro por etiquetas
+db.pedidos.createIndex({ funcionalidadeId: 1 });                               // pedidos associados a uma funcionalidade
 db.pedidos.createIndex({ titulo: 'text', descricao: 'text' });                 // pesquisarPedidos()
 db.comentarios.createIndex({ pedidoId: 1, dataHora: 1 });
 db.notificacoes.createIndex({ destinatarioId: 1, lida: 1, dataHora: -1 });
