@@ -10,6 +10,11 @@ test('Backlog: dependências por workspace, edição, reordenação e eliminaç�
     description: '',
     state: 'POR_FAZER',
     position: 0,
+    associatedRequests: [{
+      id: 'request-linked-1',
+      title: 'Exportar em PDF',
+      description: 'Permitir descarregar os relatórios como ficheiro PDF.'
+    }],
     dependencies: [],
     startDate: '',
     endDate: ''
@@ -157,6 +162,9 @@ test('Backlog: dependências por workspace, edição, reordenação e eliminaç�
   expect(workspacesConsultados).toContain('workspace-1');
   await expect(page.locator('#backlog-history-body')).toContainText('Ana Ferreira');
   await expect(page.locator('#backlog-history-body')).toContainText('Configurar base de dados');
+  await expect(page.locator('#backlog-board')).toContainText('Pedidos associados');
+  await expect(page.locator('#backlog-board')).toContainText('Exportar em PDF');
+  await expect(page.locator('#backlog-board')).toContainText('Permitir descarregar os relatórios como ficheiro PDF.');
   await page.getByRole('button', { name: 'Adicionar funcionalidade a To Do' }).click();
   await expect(page.locator('#backlog-title')).toBeVisible();
   await page.fill('#backlog-title', 'Exportação de relatórios');
