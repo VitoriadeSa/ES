@@ -114,7 +114,7 @@ test('Roadmap: criar, editar e eliminar release com funcionalidades', async ({ p
   await expect(page.locator('#release-form-container')).toBeVisible();
   await page.fill('#release-name', 'Release C8');
   await page.fill('#release-description', 'Entrega das exportações.');
-  await page.selectOption('#release-features', FEATURE_ID);
+  await page.locator('#release-feature-options input[name="releaseFeatureIds"]').check();
   await page.fill('#release-start', startDate);
   await page.fill('#release-end', targetDate);
   await page.getByRole('button', { name: 'Guardar Release' }).click();
@@ -135,6 +135,7 @@ test('Roadmap: criar, editar e eliminar release com funcionalidades', async ({ p
 
   await page.getByRole('button', { name: 'Editar Release C8' }).click();
   await expect(page.locator('#release-form-container')).toBeVisible();
+  await expect(page.locator('#release-feature-options input[name="releaseFeatureIds"]')).toBeChecked();
   await page.selectOption('#release-status', 'LANCADA');
   await page.getByRole('button', { name: 'Guardar Release' }).click();
 
