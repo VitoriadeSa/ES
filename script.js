@@ -1,5 +1,6 @@
 const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         const TOKEN_KEY = 'nexuseng_token';
+        const DASHBOARD_ACTIVITY_LIMIT = 5;
 
         const state = {
             currentUser: null,
@@ -152,7 +153,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 return;
             }
 
-            container.innerHTML = state.dashboardActivity.slice(0, 5).map(activity => {
+            container.innerHTML = state.dashboardActivity.slice(0, DASHBOARD_ACTIVITY_LIMIT).map(activity => {
                 const title = [activity.entidade, activity.acao].filter(Boolean).join(' · ') || 'Atividade';
                 const description = typeof activity.descricao === 'string' ? activity.descricao : '';
                 const author = activity.autor?.nome || 'Utilizador desconhecido';
