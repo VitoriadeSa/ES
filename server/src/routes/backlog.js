@@ -25,7 +25,7 @@ function dataISO(data) {
   return data ? new Date(data).toISOString().slice(0, 10) : '';
 }
 
-function funcionalidadeDTO(item) {
+function funcionalidadeDTO(item, pedidosAssociados = []) {
   return {
     id: String(item._id),
     title: item.titulo,
@@ -34,6 +34,7 @@ function funcionalidadeDTO(item) {
     position: item.posicao,
     requestId: item.pedidoId ? String(item.pedidoId._id || item.pedidoId) : '',
     requestTitle: item.pedidoId?.titulo || '',
+    associatedRequests: pedidosAssociados,
     dependencies: (item.dependencias || []).map((dependency) => ({
       id: String(dependency._id || dependency),
       title: dependency.titulo || '',
@@ -54,12 +55,39 @@ function funcionalidadeDTO(item) {
 async function carregarFuncionalidades(backlogId) {
   const items = await Funcionalidade.find({ backlogId })
     .sort({ posicao: 1, _id: 1 })
-    .populate('pedidoId', 'titulo')
+    .populate('pedidoId', 'titulo descricao')
     .populate('dependencias', 'titulo')
     .populate('releaseId', 'nome')
     .populate('sprintId', 'nome')
     .populate('equipaId', 'nome');
-  return items.map(funcionalidadeDTO);
+  if (!items.length) return [];
+
+  const associados = await Pedido.find({
+    funcionalidadeId: { $in: items.map((item) => item._id) },
+  }).sort({ dataCriacao: -1, _id: 1 }).select('titulo descricao funcionalidadeId');
+  const porFuncionalidade = new Map();
+  for (const pedido of associados) {
+    const featureId = String(pedido.funcionalidadeId);
+    if (!porFuncionalidade.has(featureId)) porFuncionalidade.set(featureId, []);
+    porFuncionalidade.get(featureId).push({
+      id: String(pedido._id),
+      title: pedido.titulo,
+      description: pedido.descricao || '',
+    });
+  }
+
+  return items.map((item) => {
+    const pedidos = new Map();
+    if (item.pedidoId) {
+      pedidos.set(String(item.pedidoId._id || item.pedidoId), {
+        id: String(item.pedidoId._id || item.pedidoId),
+        title: item.pedidoId.titulo || '',
+        description: item.pedidoId.descricao || '',
+      });
+    }
+    for (const pedido of porFuncionalidade.get(String(item._id)) || []) pedidos.set(pedido.id, pedido);
+    return funcionalidadeDTO(item, [...pedidos.values()]);
+  });
 }
 
 function dataDoPedido(pedido) {
@@ -398,8 +426,11 @@ router.delete('/:id', autenticar, exigirPerfil(GESTOR), async (req, res, next) =
       });
     }
 
-    await SprintBacklog.updateMany({ itens: item._id }, { $pull: { itens: item._id } });
-    await item.deleteOne();
+    await Promise.all([
+      SprintBacklog.updateMany({ itens: item._id }, { $pull: { itens: item._id } }),
+      Pedido.updateMany({ funcionalidadeId: item._id }, { $unset: { funcionalidadeId: 1 } }),
+      item.deleteOne(),
+    ]);
     await Funcionalidade.updateMany(
       { backlogId: backlog._id, posicao: { $gt: item.posicao } },
       { $inc: { posicao: -1 } }
