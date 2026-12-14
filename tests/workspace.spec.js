@@ -263,6 +263,73 @@ test.describe('C2 - Workspaces e Equipas (NexusEng)', () => {
     });
   });
 
+  test('Nome do workspace respeita os limites de 1 a 50 caracteres', async ({ page }) => {
+    const nomesCriados = [];
+    await autenticarComMock(page);
+    await page.route('**/api/workspaces', async (route) => {
+      if (route.request().method() === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            ...sampleWorkspaces,
+            ...nomesCriados.map((nome, index) => ({ id: `ws-limite-${index}`, nome, descricao: '' }))
+          ])
+        });
+        return;
+      }
+
+      const body = route.request().postDataJSON();
+      if (!body.nome || body.nome.length > 50) {
+        await route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'O nome do workspace deve ter entre 1 e 50 caracteres.' })
+        });
+        return;
+      }
+      nomesCriados.push(body.nome);
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: `ws-limite-${nomesCriados.length}`,
+          nome: body.nome,
+          descricao: body.descricao || '',
+          software: { id: `sw-limite-${nomesCriados.length}`, nome: body.softwareNome }
+        })
+      });
+    });
+
+    await page.goto(`${BASE_URL}/`);
+    await page.click('#nav-teams');
+    await page.click('#workspace-create-btn');
+    await page.fill('#workspace-software-name', 'NexusEng');
+    await page.click('#workspace-submit-btn');
+    await expect(page.locator('#workspace-modal')).toBeVisible();
+    expect(nomesCriados).toHaveLength(0);
+    await page.getByRole('button', { name: 'Cancelar' }).click();
+
+    for (const tamanho of [1, 30, 50]) {
+      await page.click('#workspace-create-btn');
+      const nome = 'x'.repeat(tamanho);
+      await page.fill('#workspace-name', nome);
+      await page.fill('#workspace-software-name', 'NexusEng');
+      await page.click('#workspace-submit-btn');
+      await expect(page.locator('#toast-container')).toContainText(/workspace e software criados com sucesso/i);
+      await expect(page.locator('#workspace-modal')).toBeHidden();
+      expect(nomesCriados[nomesCriados.length - 1]).toHaveLength(tamanho);
+    }
+
+    await page.click('#workspace-create-btn');
+    await page.fill('#workspace-name', 'x'.repeat(51));
+    await page.fill('#workspace-software-name', 'NexusEng');
+    await page.click('#workspace-submit-btn');
+    await expect(page.locator('#toast-container')).toContainText(/entre 1 e 50 caracteres/i);
+    await expect(page.locator('#workspace-modal')).toBeVisible();
+    expect(nomesCriados.map((nome) => nome.length)).toEqual([1, 30, 50]);
+  });
+
   test('Nome de workspace duplicado exibe erro devolvido pela API', async ({ page }) => {
     await autenticarComMock(page);
     await page.route('**/api/workspaces', async (route) => {

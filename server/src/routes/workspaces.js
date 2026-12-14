@@ -14,8 +14,10 @@ const { GESTOR, autenticar, exigirPerfil } = require('../auth');
 
 const router = express.Router();
 const PERFIS_UTILIZADOR = ['Cliente', 'Developer', GESTOR];
+const MAX_NOME_WORKSPACE = 50;
 const MAX_MEMBROS_EQUIPA = 12;
 const ERRO_LIMITE_MEMBROS = `Uma equipa pode ter no máximo ${MAX_MEMBROS_EQUIPA} membros.`;
+const ERRO_TAMANHO_NOME_WORKSPACE = `O nome do workspace deve ter entre 1 e ${MAX_NOME_WORKSPACE} caracteres.`;
 
 async function registarAlteracao(workspaceId, utilizadorId, entidade, acao, descricao) {
   await Alteracao.create({ workspaceId, utilizadorId, entidade, acao, descricao, dataHora: new Date() });
@@ -134,6 +136,9 @@ router.post('/', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
     const descricao = String(req.body.descricao || '').trim();
     const softwareNome = String(req.body.softwareNome || '').trim();
     if (!nome) return res.status(400).json({ error: 'O nome do workspace é obrigatório.' });
+    if (nome.length > MAX_NOME_WORKSPACE) {
+      return res.status(400).json({ error: ERRO_TAMANHO_NOME_WORKSPACE });
+    }
     if (!softwareNome) return res.status(400).json({ error: 'O nome do software é obrigatório.' });
 
     const workspace = await Workspace.create({ nome, descricao, criadoPor: req.utilizador.id });
@@ -170,6 +175,9 @@ router.put('/:id', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
     const nome = req.body.nome !== undefined ? String(req.body.nome).trim() : workspace.nome;
     const descricao = req.body.descricao !== undefined ? String(req.body.descricao).trim() : workspace.descricao;
     if (!nome) return res.status(400).json({ error: 'O nome do workspace é obrigatório.' });
+    if (nome.length > MAX_NOME_WORKSPACE) {
+      return res.status(400).json({ error: ERRO_TAMANHO_NOME_WORKSPACE });
+    }
     workspace.nome = nome;
     workspace.descricao = descricao;
     await workspace.save();

@@ -2,6 +2,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         const TOKEN_KEY = 'nexuseng_token';
         const DASHBOARD_ACTIVITY_LIMIT = 5;
         const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
+        const MAX_WORKSPACE_NAME_LENGTH = 50;
         const MAX_TEAM_MEMBERS = 12;
 
         const state = {
@@ -2244,13 +2245,18 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             event.preventDefault();
             const form = event.currentTarget;
             const data = new FormData(form);
+            const nome = String(data.get('nome') || '').trim();
+            if (!nome || nome.length > MAX_WORKSPACE_NAME_LENGTH) {
+                showToast(`O nome do workspace deve ter entre 1 e ${MAX_WORKSPACE_NAME_LENGTH} caracteres.`);
+                return;
+            }
             const button = document.getElementById('workspace-submit-btn');
             button.disabled = true;
             try {
                 await api('/workspaces', {
                     method: 'POST',
                     body: {
-                        nome: data.get('nome').trim(),
+                        nome,
                         descricao: data.get('descricao').trim(),
                         softwareNome: data.get('softwareNome').trim()
                     }
