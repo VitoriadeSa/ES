@@ -481,16 +481,34 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
 
+        function renderBacklogFeatureCheckbox(feature, { inputName, selected, singleSelect = false, showDescription = false }) {
+            const title = showDescription
+                ? `<span class="block font-semibold text-slate-700">${esc(feature.title)}</span>`
+                : esc(feature.title);
+            const description = showDescription && feature.description
+                ? `<span class="mt-0.5 block whitespace-pre-wrap text-[10px] text-slate-500">${esc(feature.description)}</span>`
+                : '';
+            const hoverClass = showDescription ? 'hover:bg-white' : 'hover:bg-slate-50';
+            const contentClass = showDescription ? 'min-w-0' : '';
+            return `
+                <label class="flex cursor-pointer items-start gap-2 rounded px-2 py-1.5 ${hoverClass}">
+                    <input type="checkbox" name="${esc(inputName)}" value="${esc(feature.id)}" ${selected ? 'checked' : ''} ${singleSelect ? 'onchange="selectRequestFeature(this)"' : ''} class="mt-0.5">
+                    <span class="${contentClass}">
+                        ${title}
+                        ${description}
+                    </span>
+                </label>
+            `;
+        }
+
         function renderReleaseFeatureOptions(selectedIds = new Set()) {
             const container = document.getElementById('release-feature-options');
             if (!container) return;
             container.innerHTML = state.backlog.length
-                ? state.backlog.map(feature => `
-                    <label class="flex cursor-pointer items-start gap-2 rounded px-2 py-1.5 hover:bg-slate-50">
-                        <input type="checkbox" name="releaseFeatureIds" value="${esc(feature.id)}" ${selectedIds.has(feature.id) ? 'checked' : ''} class="mt-0.5">
-                        <span>${esc(feature.title)}</span>
-                    </label>
-                `).join('')
+                ? state.backlog.map(feature => renderBacklogFeatureCheckbox(feature, {
+                    inputName: 'releaseFeatureIds',
+                    selected: selectedIds.has(feature.id)
+                })).join('')
                 : '<p class="px-2 py-1.5 text-slate-500">Não existem funcionalidades no backlog.</p>';
         }
 
@@ -2524,15 +2542,12 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             if (!container) return;
             const selectedId = state.pendingRequestSubmission?.featureId || '';
             container.innerHTML = state.backlog.length
-                ? state.backlog.map(feature => `
-                    <label class="flex cursor-pointer items-start gap-2 rounded px-2 py-1.5 hover:bg-white">
-                        <input type="checkbox" name="requestFeatureId" value="${esc(feature.id)}" ${feature.id === selectedId ? 'checked' : ''} onchange="selectRequestFeature(this)" class="mt-0.5">
-                        <span class="min-w-0">
-                            <span class="block font-semibold text-slate-700">${esc(feature.title)}</span>
-                            ${feature.description ? `<span class="mt-0.5 block whitespace-pre-wrap text-[10px] text-slate-500">${esc(feature.description)}</span>` : ''}
-                        </span>
-                    </label>
-                `).join('')
+                ? state.backlog.map(feature => renderBacklogFeatureCheckbox(feature, {
+                    inputName: 'requestFeatureId',
+                    selected: feature.id === selectedId,
+                    singleSelect: true,
+                    showDescription: true
+                })).join('')
                 : '<p class="px-2 py-1.5 text-slate-500">Não existem funcionalidades no backlog deste workspace.</p>';
         }
 
