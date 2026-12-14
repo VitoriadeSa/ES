@@ -4,6 +4,7 @@ const BASE_URL = process.env.APP_URL || 'http://localhost:3000';
 
 const mockUser = {
   email: 'utilizador@nexuseng.pt',
+  nome: 'Utilizador Nexus',
   role: 'Engenheiro'
 };
 
@@ -66,7 +67,63 @@ test.describe('C1 - Registo, Autenticação e Conta (NexusEng)', () => {
     // Navegar para Configuração da Conta e validar e-mail exibido
     await page.click('#nav-settings');
     await expect(page.locator('#page-settings')).toBeVisible();
-    await expect(page.locator('#settings-email-display')).toHaveText(mockUser.email);
+    await expect(page.locator('#settings-email')).toHaveValue(mockUser.email);
+  });
+
+  test('Atualizar dados da conta diretamente nos campos da página', async ({ page }) => {
+    await page.route('**/api/auth/login', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ token: 'fake-jwt-token-valido', user: mockUser })
+      });
+    });
+    await mockPedidosVazio(page);
+
+    let dadosAtualizados;
+    await page.route('**/api/auth/me', async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      dadosAtualizados = route.request().postDataJSON();
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          user: {
+            ...mockUser,
+            nome: dadosAtualizados.nome,
+            email: dadosAtualizados.email
+          }
+        })
+      });
+    });
+
+    await page.goto(`${BASE_URL}/`);
+    await page.fill('#login-email', mockUser.email);
+    await page.fill('#login-password', 'SenhaValida123!');
+    await page.click('#view-login button[type="submit"]');
+    await page.click('#nav-settings');
+
+    await expect(page.locator('#settings-name')).toHaveValue(mockUser.nome);
+    await expect(page.locator('#settings-phone')).toHaveCount(0);
+    await page.fill('#settings-name', 'Nome Atualizado');
+    await page.fill('#settings-email', 'novo.email@nexuseng.pt');
+    await page.fill('#settings-current-password', 'SenhaAntiga');
+    await page.fill('#settings-new-password', 'SenhaNova123');
+    await page.fill('#settings-confirm-password', 'SenhaNova123');
+    await page.getByRole('button', { name: /guardar alterações/i }).click();
+
+    await expect(page.locator('#settings-email')).toHaveValue('novo.email@nexuseng.pt');
+    await expect(page.locator('#user-display-email')).toHaveText('novo.email@nexuseng.pt');
+    await expect(page.locator('#toast-container')).toContainText(/dados da conta atualizados/i);
+    expect(dadosAtualizados).toMatchObject({
+      nome: 'Nome Atualizado',
+      email: 'novo.email@nexuseng.pt',
+      passwordAtual: 'SenhaAntiga',
+      novaPassword: 'SenhaNova123'
+    });
+    expect(dadosAtualizados).not.toHaveProperty('telemovel');
+    expect(dadosAtualizados).not.toHaveProperty('dataNascimento');
+    await expect(page.locator('#generic-modal')).toBeHidden();
   });
 
   test('TI-03: Login com credenciais inválidas exibe erro e mantém ecrã de login', async ({ page }) => {

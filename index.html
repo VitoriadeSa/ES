@@ -879,39 +879,56 @@
 
                 <!-- ================= 11. PÁGINA: GERIR CONTA ================= -->
                 <section id="page-settings" class="view-panel hidden space-y-6">
-					<!-- Card principal com border-radius arredondado e borda suave -->
-					<div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm max-w-full space-y-5">
+					<form id="settings-profile-form" onsubmit="saveAccountProfile(event)" class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm max-w-full space-y-5">
 						<div class="border-b border-slate-100 pb-3">
 							<h2 class="text-sm font-bold text-slate-900">Informações de Perfil</h2>
 						</div>
 						
-						<!-- Bloco Informações Pessoais (com barra lateral laranja exposta e sem borda esquerda) -->
 						<div class="bg-white rounded-xl border border-slate-200 overflow-hidden flex">
 							<div class="w-1 bg-[#d9480f] flex-shrink-0"></div>
-							<div class="p-4 space-y-1 text-xs w-full">
+							<div class="p-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs w-full">
 								<h4 class="font-bold text-slate-900 text-sm mb-2">Informações Pessoais</h4>
-								<p class="text-slate-500">Email: <span id="settings-email-display">xxxxx@xxx.xx</span></p>
-								<p class="text-slate-500">Password: •••••••</p>
+								<div class="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
+									<label class="space-y-1 text-slate-600">Nome
+										<input id="settings-name" name="nome" type="text" required maxlength="100" autocomplete="name" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 outline-none">
+									</label>
+									<label class="space-y-1 text-slate-600">Email
+										<input id="settings-email" name="email" type="email" required autocomplete="email" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 outline-none">
+									</label>
+								</div>
 							</div>
 						</div>
 
-						<!-- Bloco Dados Pessoais (com barra lateral laranja exposta e sem borda esquerda) -->
 						<div class="bg-white rounded-xl border border-slate-200 overflow-hidden flex">
 							<div class="w-1 bg-[#d9480f] flex-shrink-0"></div>
-							<div class="p-4 space-y-1 text-xs w-full">
+							<div class="p-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs w-full">
 								<h4 class="font-bold text-slate-900 text-sm mb-2">Dados Pessoais</h4>
-								<p class="text-slate-500">Nome: XXXXXX</p>
-								<p class="text-slate-500">Data de Nascimento: XX/XX/XXXX</p>
-								<p class="text-slate-500">Número de Telemóvel: +351 XXX XXX XXX</p>
 							</div>
 						</div>
-					</div>
 
-					<!-- Botões de Ação alinhados à direita, fora do card principal e com estilo maiúsculo arredondado -->
+						<div class="border-t border-slate-100 pt-4 space-y-3">
+							<h3 class="text-sm font-bold text-slate-900">Alterar palavra-passe (opcional)</h3>
+							<p class="text-xs text-slate-500">Deixe estes campos vazios para manter a palavra-passe atual.</p>
+							<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+								<label class="space-y-1 text-slate-600">Palavra-passe atual
+									<input id="settings-current-password" name="passwordAtual" type="password" autocomplete="current-password" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 outline-none">
+								</label>
+								<label class="space-y-1 text-slate-600">Nova palavra-passe
+									<input id="settings-new-password" name="novaPassword" type="password" minlength="6" autocomplete="new-password" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 outline-none">
+								</label>
+								<label class="space-y-1 text-slate-600">Confirmar nova palavra-passe
+									<input id="settings-confirm-password" name="confirmarPassword" type="password" minlength="6" autocomplete="new-password" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 outline-none">
+								</label>
+							</div>
+						</div>
+						<div class="flex flex-wrap gap-3 justify-end pt-2">
+							<button id="settings-save-button" type="submit" class="px-5 py-2.5 rounded-xl bg-[#d9480f] hover:bg-[#c23d08] text-white text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition shadow-sm">
+								<i class="fa-solid fa-floppy-disk"></i> Guardar alterações
+							</button>
+						</div>
+					</form>
+
 					<div class="flex flex-wrap gap-3 justify-end pt-2">
-						<button onclick="showToast('Editar perfil ativado')" class="px-5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition shadow-sm">
-							<i class="fa-solid fa-pencil"></i> Editar Perfil
-						</button>
 						<button onclick="openModal('Excluir Conta', 'Tem a certeza que pretende excluir definitivamente a sua conta?', () => showToast('Ação cancelada pelo sistema'))" class="px-5 py-2.5 rounded-xl bg-[#d9480f] hover:bg-[#c23d08] text-white text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition shadow-sm">
 							<i class="fa-solid fa-trash"></i> Excluir Conta
 						</button>

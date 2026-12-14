@@ -1,6 +1,7 @@
 const express = require('express');
 const {
   Pedido, Etiqueta, Voto, Comentario, Utilizador, ProductBacklog, Funcionalidade, MembroEquipa, Notificacao,
+  Software, Equipa,
 } = require('../models');
 const { GESTOR, autenticar, exigirPerfil } = require('../auth');
 const { softwareAtual, registarAlteracao } = require('../servicos');
@@ -100,15 +101,35 @@ async function etiquetaPorNome(softwareId, nome) {
   return etiqueta;
 }
 
-async function utilizadoresMencionados(texto) {
-  const tokens = [...texto.matchAll(/@([^\s,.!?;:()[\]{}]+)/g)].map((m) => m[1].toLowerCase());
-  if (!tokens.length) return [];
-  const utilizadores = await Utilizador.find({}, 'nome email');
-  return utilizadores.filter((utilizador) => {
-    const nome = utilizador.nome.toLowerCase();
-    const email = utilizador.email.toLowerCase();
-    return tokens.some((token) => nome.includes(token) || email.startsWith(token));
-  });
+async function utilizadoresMencionados(texto, pedido, idsSelecionados = []) {
+  if (!texto.includes('@') && !idsSelecionados.length) return [];
+  const software = await Software.findById(pedido.softwareId).select('workspaceId');
+  if (!software) return [];
+  const equipas = await Equipa.find({ workspaceId: software.workspaceId }).select('_id');
+  const associacoes = await MembroEquipa.find({
+    equipaId: { $in: equipas.map((equipa) => equipa._id) },
+  }).select('utilizadorId');
+  const utilizadorIds = [...new Set(associacoes.map((membro) => String(membro.utilizadorId)))];
+  if (!utilizadorIds.length) return [];
+
+  const membros = await Utilizador.find({ _id: { $in: utilizadorIds } }, 'nome email');
+  const textoNormalizado = texto.toLocaleLowerCase();
+  const selecionados = new Set(idsSelecionados.map(String));
+  const porTexto = membros.filter((membro) =>
+    textoNormalizado.includes(`@${membro.nome.toLocaleLowerCase()}`)
+  );
+  const idsNoWorkspace = new Set(membros.map((membro) => String(membro._id)));
+  if ([...selecionados].some((id) => !idsNoWorkspace.has(id))) return null;
+
+  if (!selecionados.size) return porTexto;
+  const idsComTexto = new Set(porTexto.map((membro) => String(membro._id)));
+  if ([...selecionados].some((id) => !idsComTexto.has(id))) return null;
+  const nomesSelecionados = new Set(
+    membros.filter((membro) => selecionados.has(String(membro._id))).map((membro) => membro.nome.toLocaleLowerCase())
+  );
+  return porTexto.filter((membro) =>
+    selecionados.has(String(membro._id)) || !nomesSelecionados.has(membro.nome.toLocaleLowerCase())
+  );
 }
 
 async function criarNotificacao({ destinatarioId, tipo, mensagem, pedidoId, comentarioId }) {
@@ -501,14 +522,28 @@ router.post('/:id/comentarios', autenticar, async (req, res, next) => {
   try {
     const texto = String(req.body.text || '').trim();
     if (!texto) return res.status(400).json({ error: 'O comentário não pode estar vazio.' });
+    if (req.body.mentions !== undefined &&
+      (!Array.isArray(req.body.mentions) || req.body.mentions.some((id) => typeof id !== 'string'))) {
+      return res.status(400).json({ error: 'Lista de menções inválida.' });
+    }
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
-    const mencionados = await utilizadoresMencionados(texto);
+    const parentId = String(req.body.parentId || '').trim();
+    let comentarioPai = null;
+    if (parentId) {
+      comentarioPai = await Comentario.findOne({ _id: parentId, pedidoId: pedido._id });
+      if (!comentarioPai) return res.status(404).json({ error: 'Comentário a responder não encontrado.' });
+    }
+    const mencionados = await utilizadoresMencionados(texto, pedido, req.body.mentions || []);
+    if (!mencionados) {
+      return res.status(400).json({ error: 'Só pode mencionar membros deste workspace e presentes no comentário.' });
+    }
     const comentario = await Comentario.create({
       pedidoId: pedido._id,
       autorId: req.utilizador.id,
       texto,
       dataHora: new Date(),
+      respostaAId: comentarioPai?._id,
       mencoes: mencionados.map((u) => u._id),
     });
     const destinatarios = new Map();
@@ -544,6 +579,10 @@ router.put('/:id/comentarios/:comentarioId', autenticar, async (req, res, next) 
   try {
     const texto = String(req.body.text || '').trim();
     if (!texto) return res.status(400).json({ error: 'O comentário não pode estar vazio.' });
+    if (req.body.mentions !== undefined &&
+      (!Array.isArray(req.body.mentions) || req.body.mentions.some((id) => typeof id !== 'string'))) {
+      return res.status(400).json({ error: 'Lista de menções inválida.' });
+    }
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
     const comentario = await Comentario.findOne({
@@ -555,7 +594,10 @@ router.put('/:id/comentarios/:comentarioId', autenticar, async (req, res, next) 
       return res.status(403).json({ error: 'Só pode editar os seus comentários.' });
     }
 
-    const mencionados = await utilizadoresMencionados(texto);
+    const mencionados = await utilizadoresMencionados(texto, pedido, req.body.mentions || []);
+    if (!mencionados) {
+      return res.status(400).json({ error: 'Só pode mencionar membros deste workspace e presentes no comentário.' });
+    }
     const mencoesAnteriores = new Set((comentario.mencoes || []).map(String));
     comentario.texto = texto;
     comentario.mencoes = mencionados.map((u) => u._id);

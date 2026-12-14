@@ -33,8 +33,10 @@ function toComentarioDTO(comentario, autorNome, mencionados = [], podeGerir = fa
     author: autorNome,
     time: formatarHora(comentario.dataHora),
     text: comentario.texto,
+    replyToId: comentario.respostaAId ? String(comentario.respostaAId) : null,
     mentions: mencionados,
     mencoes: mencionados,
+    mentionIds: (comentario.mencoes || []).map(String),
     canEdit: podeGerir,
     canDelete: podeGerir,
   };

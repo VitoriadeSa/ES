@@ -21,8 +21,6 @@ const Utilizador = model(
       nome: { type: String, required: true },
       email: { type: String, required: true, unique: true, lowercase: true, trim: true },
       passwordHash: { type: String, required: true },
-      dataNascimento: Date,
-      telemovel: String,
       perfilId: { type: ObjectId, ref: 'Perfil', required: true },
     },
     opcoes('utilizadores')

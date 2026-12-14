@@ -56,11 +56,19 @@ test('toPedidoDTO expõe etiquetas, estado traduzido e permissões', () => {
 });
 
 test('toComentarioDTO expõe permissões de edição e eliminação apenas ao autor', () => {
-  const comentario = { _id: 'comment1', texto: 'Comentário', dataHora: new Date(0) };
+  const comentario = {
+    _id: 'comment1',
+    texto: 'Comentário',
+    dataHora: new Date(0),
+    respostaAId: 'parent1',
+    mencoes: ['user1'],
+  };
   const proprio = toComentarioDTO(comentario, '@Utilizador', [], true);
   const alheio = toComentarioDTO(comentario, '@Utilizador');
   assert.equal(proprio.canEdit, true);
   assert.equal(proprio.canDelete, true);
   assert.equal(alheio.canEdit, false);
   assert.equal(alheio.canDelete, false);
+  assert.equal(proprio.replyToId, 'parent1');
+  assert.deepEqual(proprio.mentionIds, ['user1']);
 });

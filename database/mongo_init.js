@@ -59,8 +59,6 @@ colecao('utilizadores', ['nome', 'email', 'passwordHash', 'perfilId'], {
   nome: str,
   email: { bsonType: 'string', pattern: '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$' },
   passwordHash: str,
-  dataNascimento: date,
-  telemovel: str,
   perfilId: oid,
 });
 

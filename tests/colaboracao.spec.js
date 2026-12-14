@@ -52,6 +52,8 @@ const INITIAL_VOTING_REQUEST = {
 async function setupC7Mocks(page) {
   let notifications = JSON.parse(JSON.stringify(INITIAL_NOTIFICATIONS));
   let requests = [JSON.parse(JSON.stringify(INITIAL_VOTING_REQUEST))];
+  let nextCommentId = 1;
+  let lastCommentBody = null;
 
   await page.route('**/api/**', async (route) => {
     const req = route.request();
@@ -103,11 +105,21 @@ async function setupC7Mocks(page) {
     if (/^\/api\/pedidos\/[^/]+\/comentarios$/.test(pathname) && method === 'POST') {
       const id = pathname.split('/')[3];
       const body = req.postDataJSON() || {};
+      lastCommentBody = body;
       requests = requests.map((r) => {
         if (r.id !== id) return r;
         const comments = [
           ...(r.comments || []),
-          { id: 'comment-1', author: MOCK_USER.email, time: 'agora', text: body.text, canEdit: true, canDelete: true }
+          {
+            id: `comment-${nextCommentId++}`,
+            replyToId: body.parentId || null,
+            mentionIds: body.mentions || [],
+            author: MOCK_USER.email,
+            time: 'agora',
+            text: body.text,
+            canEdit: true,
+            canDelete: true
+          }
         ];
         return { ...r, comments };
       });
@@ -129,6 +141,8 @@ async function setupC7Mocks(page) {
 
     return json({ ok: true });
   });
+
+  return { getLastCommentBody: () => lastCommentBody };
 }
 
 async function loginApp(page) {
@@ -149,25 +163,55 @@ test.describe('C7 - Colaboração num Workspace', () => {
   });
 
   test('C7-US-01 e C7-US-03: Comentar e mencionar membro num pedido', async ({ page }) => {
+    const mocks = await setupC7Mocks(page);
+    await loginApp(page);
+    await expect(page.locator('#teams-container')).toContainText('Equipa Core');
+    await page.click('#nav-voting');
+    await expect(page.locator('#voting-cards-container')).toContainText('Autenticação MFA');
+    await page.fill('#comment-input-0', 'Revisto por @Jo');
+    await expect(page.locator('#comment-mentions-0')).toBeVisible();
+    await page.locator('#comment-mentions-0 button[data-member-id="mem-1"]').click();
+    await expect(page.locator('#comment-input-0')).toHaveValue('Revisto por @João Santos ');
+    await page.getByRole('button', { name: 'Enviar comentário' }).click();
+    await expect(page.locator('#voting-cards-container')).toContainText('Revisto por @João Santos');
+    await expect(page.locator('#comment-input-0')).toHaveCount(1);
+    expect(mocks.getLastCommentBody()).toMatchObject({ mentions: ['mem-1'] });
+  });
+
+  test('Responder a um comentário cria um comentário identado ligado ao original', async ({ page }) => {
     await setupC7Mocks(page);
     await loginApp(page);
     await page.click('#nav-voting');
-    await expect(page.locator('#voting-cards-container')).toContainText('Autenticação MFA');
-    await page.fill('#comment-input-0', 'Revisto por @João Santos');
-    await page.locator('#voting-cards-container button').last().click();
-    await expect(page.locator('#voting-cards-container')).toContainText('Revisto por @João Santos');
+    await page.fill('#comment-input-0', 'Comentário original');
+    await page.getByRole('button', { name: 'Enviar comentário' }).click();
+
+    await page.getByRole('button', { name: 'Responder ao comentário' }).click();
+    const parent = page.locator('[data-comment-id="comment-1"]');
+    await expect(parent.locator(':scope > #comment-composer-0')).toBeVisible();
+    await expect(parent.locator('#comment-reply-context-0')).toContainText(MOCK_USER.email);
+    await page.fill('#comment-input-0', 'Resposta ao comentário');
+    await page.getByRole('button', { name: 'Enviar resposta' }).click();
+
+    const reply = page.locator('[data-comment-id="comment-2"]');
+    await expect(reply).toHaveAttribute('data-reply-to', 'comment-1');
+    await expect(reply).toHaveAttribute('data-depth', '1');
+    await expect(reply).toContainText('Resposta ao comentário');
   });
 
-  test('Autor pode editar e eliminar o seu comentário', async ({ page }) => {
+  test('Editar comentário abre o campo de texto inline e guarda a alteração', async ({ page }) => {
     await setupC7Mocks(page);
     await loginApp(page);
     await page.click('#nav-voting');
     await page.fill('#comment-input-0', 'Comentário inicial');
-    await page.locator('#voting-cards-container button').last().click();
+    await page.getByRole('button', { name: 'Enviar comentário' }).click();
     await expect(page.locator('#voting-cards-container')).toContainText('Comentário inicial');
 
-    page.once('dialog', (dialog) => dialog.accept('Comentário atualizado'));
     await page.getByRole('button', { name: 'Editar comentário' }).click();
+    const editField = page.locator('#comment-edit-input-0-0');
+    await expect(editField).toBeVisible();
+    await expect(editField).toHaveValue('Comentário inicial');
+    await editField.fill('Comentário atualizado');
+    await page.getByRole('button', { name: 'Guardar' }).click();
     await expect(page.locator('#voting-cards-container')).toContainText('Comentário atualizado');
 
     await page.getByRole('button', { name: 'Eliminar comentário' }).click();

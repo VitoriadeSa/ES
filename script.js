@@ -30,7 +30,10 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             sprintStorySuggestions: [],
             notifications: [],
             metrics: null,
-            metricsError: ''
+            metricsError: '',
+            commentReplyTargets: {},
+            commentEditing: null,
+            commentMentionSelections: {}
         };
 
         // --- LIGAÇÃO À API ---
@@ -1481,9 +1484,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             state.token = token;
             localStorage.setItem(TOKEN_KEY, token);
 
-            document.getElementById('user-display-email').innerText = user.email;
-            document.getElementById('settings-email-display').innerText = user.email;
-            document.getElementById('user-avatar-initials').innerText = user.email.substring(0,2).toUpperCase();
+            renderAccountProfile(user);
             document.getElementById('user-display-role').innerText = user.role;
             document.getElementById('header-role-badge').innerText = user.role;
 
@@ -1493,6 +1494,54 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             loadTags();
             loadWorkspaces();
             loadNotifications();
+        }
+
+        function renderAccountProfile(user) {
+            const email = user.email || '';
+            document.getElementById('user-display-email').innerText = email;
+            document.getElementById('user-avatar-initials').innerText = email.substring(0, 2).toUpperCase();
+            document.getElementById('settings-name').value = user.nome || email.split('@')[0];
+            document.getElementById('settings-email').value = email;
+        }
+
+        async function saveAccountProfile(event) {
+            event.preventDefault();
+            const passwordAtual = document.getElementById('settings-current-password').value;
+            const novaPassword = document.getElementById('settings-new-password').value;
+            const confirmarPassword = document.getElementById('settings-confirm-password').value;
+
+            if (novaPassword && novaPassword !== confirmarPassword) {
+                showToast('As novas palavras-passe não coincidem.');
+                return;
+            }
+            if (!novaPassword && (passwordAtual || confirmarPassword)) {
+                showToast('Preencha os campos de palavra-passe atual e nova para a alterar.');
+                return;
+            }
+
+            const button = document.getElementById('settings-save-button');
+            button.disabled = true;
+            try {
+                const { user } = await api('/auth/me', {
+                    method: 'PATCH',
+                    body: {
+                        nome: document.getElementById('settings-name').value,
+                        email: document.getElementById('settings-email').value,
+                        passwordAtual,
+                        novaPassword
+                    }
+                });
+                state.currentUser = user;
+                renderAccountProfile(user);
+                document.getElementById('settings-current-password').value = '';
+                document.getElementById('settings-new-password').value = '';
+                document.getElementById('settings-confirm-password').value = '';
+                showToast('Dados da conta atualizados com sucesso.');
+            } catch (err) {
+                showToast(err.message);
+            } finally {
+                button.disabled = false;
+            }
         }
 
         async function handleLogin(e) {
@@ -2115,6 +2164,169 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             }
         }
 
+        function workspaceTeamMembers() {
+            const members = new Map();
+            state.teams.forEach(team => (team.membros || []).forEach(member => {
+                if (member.id) members.set(member.id, member);
+            }));
+            return [...members.values()];
+        }
+
+        function commentMentionIds(inputId) {
+            const input = document.getElementById(inputId);
+            if (!input) return [];
+            const selected = state.commentMentionSelections[inputId] || [];
+            const text = input.value.toLocaleLowerCase();
+            const active = selected.filter(mention => text.includes(`@${mention.nome.toLocaleLowerCase()}`));
+            state.commentMentionSelections[inputId] = active;
+            return [...new Set(active.map(mention => mention.id))];
+        }
+
+        function updateCommentMentions(event, reqIdx, listId) {
+            const input = event.currentTarget;
+            const list = document.getElementById(listId);
+            if (!list) return;
+
+            const selected = state.commentMentionSelections[input.id] || [];
+            state.commentMentionSelections[input.id] = selected.filter(mention =>
+                input.value.toLocaleLowerCase().includes(`@${mention.nome.toLocaleLowerCase()}`)
+            );
+
+            const beforeCaret = input.value.slice(0, input.selectionStart);
+            const match = /(^|\s)@([^\s@]*)$/.exec(beforeCaret);
+            if (!match) {
+                list.classList.add('hidden');
+                return;
+            }
+
+            const start = beforeCaret.length - match[0].length + match[1].length;
+            input.dataset.mentionStart = String(start);
+            input.dataset.mentionEnd = String(input.selectionStart);
+            const query = match[2].toLocaleLowerCase();
+            const members = workspaceTeamMembers().filter(member =>
+                member.nome.toLocaleLowerCase().includes(query) ||
+                (member.email || '').toLocaleLowerCase().startsWith(query)
+            );
+            if (!members.length) {
+                list.innerHTML = '<p class="px-3 py-2 text-xs text-slate-500">Não existem membros correspondentes neste workspace.</p>';
+            } else {
+                list.innerHTML = members.map(member => `
+                    <button type="button" data-member-id="${esc(member.id)}" class="block w-full px-3 py-2 text-left text-xs hover:bg-orange-50">
+                        <span class="font-semibold">${esc(member.nome)}</span>
+                        ${member.email ? `<span class="ml-1 text-slate-500">${esc(member.email)}</span>` : ''}
+                    </button>
+                `).join('');
+                list.onmousedown = e => {
+                    if (e.target.closest('button[data-member-id]')) e.preventDefault();
+                };
+                list.onclick = e => {
+                    const button = e.target.closest('button[data-member-id]');
+                    if (button) selectCommentMention(reqIdx, input.id, listId, button.dataset.memberId);
+                };
+            }
+            list.classList.remove('hidden');
+        }
+
+        function selectCommentMention(reqIdx, inputId, listId, memberId) {
+            const input = document.getElementById(inputId);
+            const list = document.getElementById(listId);
+            const member = workspaceTeamMembers().find(item => item.id === memberId);
+            if (!input || !list || !member) return;
+
+            const start = Number(input.dataset.mentionStart);
+            const end = Number(input.dataset.mentionEnd);
+            if (!Number.isInteger(start) || !Number.isInteger(end)) return;
+            const mentionText = `@${member.nome}`;
+            input.value = `${input.value.slice(0, start)}${mentionText} ${input.value.slice(end)}`;
+            const caret = start + mentionText.length + 1;
+            input.setSelectionRange(caret, caret);
+
+            const selected = state.commentMentionSelections[inputId] || [];
+            state.commentMentionSelections[inputId] = [
+                ...selected.filter(item => item.id !== member.id),
+                { id: member.id, nome: member.nome },
+            ];
+            list.classList.add('hidden');
+            input.focus();
+        }
+
+        function renderCommentMentionInput(inputId, listId, reqIdx, value, rows = 2) {
+            return `
+                <div class="relative min-w-0 flex-1">
+                    <textarea id="${inputId}" rows="${rows}" placeholder="Escreva aqui. Use @ para selecionar um membro do workspace." oninput="updateCommentMentions(event, ${reqIdx}, '${listId}')" class="w-full p-2 border border-slate-200 rounded-md text-xs outline-none focus:border-orange-500">${esc(value)}</textarea>
+                    <div id="${listId}" class="hidden absolute z-20 top-full left-0 right-0 max-h-48 overflow-y-auto rounded-md border border-slate-200 bg-white shadow-lg"></div>
+                </div>
+            `;
+        }
+
+        function renderCommentComposer(reqIdx, replyTarget) {
+            const isReply = !!replyTarget;
+            return `
+                <div id="comment-composer-${reqIdx}" class="${isReply ? 'ml-4 border-l-2 border-orange-200 pl-3' : ''} space-y-2">
+                    ${isReply ? `
+                        <div id="comment-reply-context-${reqIdx}" class="flex items-center justify-between rounded-md bg-orange-50 px-3 py-2 text-xs">
+                            <span>A responder a ${esc(replyTarget.author)}</span>
+                            <button type="button" onclick="cancelReplyToComment(${reqIdx})" aria-label="Cancelar resposta" class="text-slate-500 hover:text-slate-800"><i class="fa-solid fa-xmark"></i></button>
+                        </div>
+                    ` : ''}
+                    <div class="flex items-end gap-2">
+                        ${renderCommentMentionInput(`comment-input-${reqIdx}`, `comment-mentions-${reqIdx}`, reqIdx, '', 2)}
+                        <button type="button" onclick="addComment(${reqIdx})" aria-label="${isReply ? 'Enviar resposta' : 'Enviar comentário'}" class="btn px-3"><i class="fa-solid fa-paper-plane"></i></button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderCommentThreads(reqIdx, comments) {
+            const visited = new Set();
+            const replyTarget = state.commentReplyTargets[reqIdx];
+            const renderComment = (comment, depth) => {
+                if (visited.has(comment.id)) return '';
+                visited.add(comment.id);
+                const commentIdx = comments.indexOf(comment);
+                const editing = state.commentEditing?.commentId === comment.id;
+                const editInputId = `comment-edit-input-${reqIdx}-${commentIdx}`;
+                const editListId = `comment-edit-mentions-${reqIdx}-${commentIdx}`;
+                const body = editing
+                    ? `<form onsubmit="saveEditedComment(event, ${reqIdx}, ${commentIdx})" class="space-y-2">
+                           ${renderCommentMentionInput(editInputId, editListId, reqIdx, comment.text, 3)}
+                           <div class="flex justify-end gap-2">
+                               <button type="button" onclick="cancelEditComment()" class="px-2 py-1 text-slate-600 hover:text-slate-900">Cancelar</button>
+                               <button type="submit" class="btn px-3 py-1">Guardar</button>
+                           </div>
+                       </form>`
+                    : `<p class="text-slate-600 whitespace-pre-wrap">${esc(comment.text)}</p>`;
+                const children = comments
+                    .filter(child => child.replyToId === comment.id)
+                    .map(child => renderComment(child, depth + 1))
+                    .join('');
+                return `
+                    <div class="space-y-2 ${depth ? 'border-l-2 border-orange-200 pl-3' : ''}" data-comment-id="${esc(comment.id)}" data-reply-to="${esc(comment.replyToId || '')}" data-depth="${depth}" style="${depth ? `margin-left:${Math.min(depth, 5) * 16}px` : ''}">
+                        <div class="bg-slate-50 p-2.5 rounded-md text-xs space-y-1">
+                            <div class="flex justify-between font-bold text-slate-800">
+                                <span>${esc(comment.author)}</span>
+                                <span class="text-[10px] text-slate-400 font-normal">· ${esc(comment.time)}</span>
+                            </div>
+                            ${body}
+                            <div class="flex justify-end gap-2">
+                                <button type="button" onclick="replyToComment(${reqIdx}, ${commentIdx})" aria-label="Responder ao comentário" class="text-slate-600 hover:text-slate-900"><i class="fa-solid fa-reply"></i> Responder</button>
+                                ${!editing && comment.canEdit ? `<button type="button" onclick="editComment(${reqIdx}, ${commentIdx})" aria-label="Editar comentário" class="text-orange-600 hover:text-orange-800"><i class="fa-solid fa-pen"></i> Editar</button>` : ''}
+                                ${!editing && comment.canDelete ? `<button type="button" onclick="deleteComment(${reqIdx}, ${commentIdx})" aria-label="Eliminar comentário" class="text-red-600 hover:text-red-800"><i class="fa-solid fa-trash"></i> Eliminar</button>` : ''}
+                            </div>
+                        </div>
+                        ${replyTarget?.commentId === comment.id ? renderCommentComposer(reqIdx, replyTarget) : ''}
+                        ${children}
+                    </div>
+                `;
+            };
+
+            const ids = new Set(comments.map(comment => comment.id));
+            const roots = comments.filter(comment => !comment.replyToId || !ids.has(comment.replyToId));
+            const renderedRoots = roots.map(comment => renderComment(comment, 0)).join('');
+            const orphans = comments.filter(comment => !visited.has(comment.id)).map(comment => renderComment(comment, 0)).join('');
+            return renderedRoots + orphans;
+        }
+
         function renderVotingCards() {
             const container = document.getElementById('voting-cards-container');
             if (!container) return;
@@ -2125,20 +2337,8 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 const card = document.createElement('div');
                 card.className = 'bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3';
                 
-                let commentsHtml = req.comments.map((c, commentIdx) => `
-                    <div class="bg-slate-50 p-2.5 rounded-md text-xs space-y-1">
-                        <div class="flex justify-between font-bold text-slate-800">
-                            <span>${esc(c.author)}</span>
-                            <span class="text-[10px] text-slate-400 font-normal">· ${esc(c.time)}</span>
-                        </div>
-                        <p class="text-slate-600">${esc(c.text)}</p>
-                        ${c.canEdit || c.canDelete ? `
-                        <div class="flex justify-end gap-2">
-                            ${c.canEdit ? `<button onclick="editComment(${reqIdx}, ${commentIdx})" aria-label="Editar comentário" class="text-orange-600 hover:text-orange-800"><i class="fa-solid fa-pen"></i> Editar</button>` : ''}
-                            ${c.canDelete ? `<button onclick="deleteComment(${reqIdx}, ${commentIdx})" aria-label="Eliminar comentário" class="text-red-600 hover:text-red-800"><i class="fa-solid fa-trash"></i> Eliminar</button>` : ''}
-                        </div>` : ''}
-                    </div>
-                `).join('');
+                const commentsHtml = renderCommentThreads(reqIdx, req.comments || []);
+                const replyTarget = state.commentReplyTargets[reqIdx];
 
                 card.innerHTML = `
                     <div class="flex justify-between items-start">
@@ -2165,10 +2365,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
 
                     <div class="space-y-2 pt-2 border-t border-slate-100">
                         ${commentsHtml}
-                        <div class="flex gap-2 mt-2">
-                            <textarea id="comment-input-${reqIdx}" placeholder="Escreva um comentário. Use @nome para mencionar..." rows="1" class="flex-1 p-2 border border-slate-200 rounded-md text-xs outline-none focus:border-orange-500"></textarea>
-                            <button onclick="addComment(${reqIdx})" class="btn px-3"><i class="fa-solid fa-paper-plane"></i></button>
-                        </div>
+                        ${replyTarget ? '' : renderCommentComposer(reqIdx, null)}
                     </div>
                 `;
                 container.appendChild(card);
@@ -2221,28 +2418,77 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             if (!input || !input.value.trim()) return;
 
             try {
-                state.requests[reqIdx] = await api(`/pedidos/${state.requests[reqIdx].id}/comentarios`, {
+                const req = state.requests[reqIdx];
+                const replyTarget = state.commentReplyTargets[reqIdx];
+                state.requests[reqIdx] = await api(`/pedidos/${req.id}/comentarios`, {
                     method: 'POST',
-                    body: { text: input.value }
+                    body: {
+                        text: input.value,
+                        parentId: replyTarget?.commentId || null,
+                        mentions: commentMentionIds(input.id)
+                    }
                 });
+                delete state.commentReplyTargets[reqIdx];
+                delete state.commentMentionSelections[input.id];
                 renderVotingCards();
-                showToast('Comentário registado!');
+                showToast(replyTarget ? 'Resposta registada!' : 'Comentário registado!');
             } catch (err) {
                 showToast(err.message);
             }
+        }
+
+        function replyToComment(reqIdx, commentIdx) {
+            const comment = state.requests[reqIdx]?.comments?.[commentIdx];
+            if (!comment) return;
+            state.commentReplyTargets[reqIdx] = { commentId: comment.id, author: comment.author };
+            renderVotingCards();
+            document.getElementById(`comment-input-${reqIdx}`)?.focus();
+        }
+
+        function cancelReplyToComment(reqIdx) {
+            delete state.commentReplyTargets[reqIdx];
+            renderVotingCards();
+            document.getElementById(`comment-input-${reqIdx}`)?.focus();
         }
 
         async function editComment(reqIdx, commentIdx) {
             const req = state.requests[reqIdx];
             const comment = req?.comments?.[commentIdx];
             if (!req || !comment?.canEdit) return;
-            const text = window.prompt('Editar comentário', comment.text);
-            if (text === null) return;
+            const inputId = `comment-edit-input-${reqIdx}-${commentIdx}`;
+            const mentionedIds = new Set(comment.mentionIds || []);
+            state.commentMentionSelections[inputId] = workspaceTeamMembers()
+                .filter(member => mentionedIds.has(member.id))
+                .map(member => ({ id: member.id, nome: member.nome }));
+            state.commentEditing = { reqIdx, commentIdx, commentId: comment.id };
+            renderVotingCards();
+            const input = document.getElementById(inputId);
+            input?.focus();
+            input?.setSelectionRange(input.value.length, input.value.length);
+        }
+
+        function cancelEditComment() {
+            if (state.commentEditing) {
+                const { reqIdx, commentIdx } = state.commentEditing;
+                delete state.commentMentionSelections[`comment-edit-input-${reqIdx}-${commentIdx}`];
+            }
+            state.commentEditing = null;
+            renderVotingCards();
+        }
+
+        async function saveEditedComment(event, reqIdx, commentIdx) {
+            event.preventDefault();
+            const req = state.requests[reqIdx];
+            const comment = req?.comments?.[commentIdx];
+            const input = document.getElementById(`comment-edit-input-${reqIdx}-${commentIdx}`);
+            if (!req || !comment || !input || !input.value.trim()) return;
             try {
                 state.requests[reqIdx] = await api(`/pedidos/${encodeURIComponent(req.id)}/comentarios/${encodeURIComponent(comment.id)}`, {
                     method: 'PUT',
-                    body: { text }
+                    body: { text: input.value, mentions: commentMentionIds(input.id) }
                 });
+                delete state.commentMentionSelections[input.id];
+                state.commentEditing = null;
                 renderVotingCards();
                 showToast('Comentário atualizado.');
             } catch (err) {
