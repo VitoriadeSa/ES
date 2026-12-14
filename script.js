@@ -27,6 +27,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             sprintTraceability: [],
             userStories: [],
             personas: [],
+            personaEditingId: '',
             storyFeatureOptions: [],
             sprintStorySuggestions: [],
             notifications: [],
@@ -1164,16 +1165,30 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             container.innerHTML = state.personas.length
                 ? state.personas.map(persona => `
                     <article class="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                        <h5 class="text-xs font-semibold text-slate-800">${esc(persona.name)}</h5>
+                        <div class="flex items-start justify-between gap-2">
+                            <h5 class="text-xs font-semibold text-slate-800">${esc(persona.name)}</h5>
+                            ${canCreate ? `
+                                <div class="flex shrink-0 gap-2">
+                                    <button type="button" id="persona-edit-${esc(persona.id)}" onclick="openPersonaModal('${esc(persona.id)}')" class="text-[10px] font-medium text-orange-700 hover:underline">Editar</button>
+                                    <button type="button" id="persona-delete-${esc(persona.id)}" onclick="deletePersona('${esc(persona.id)}')" class="text-[10px] font-medium text-red-600 hover:underline">Eliminar</button>
+                                </div>
+                            ` : ''}
+                        </div>
                         <p class="mt-1 whitespace-pre-line text-[11px] text-slate-600">${esc(persona.description || 'Sem descrição.')}</p>
                     </article>
                 `).join('')
                 : '<p class="text-xs text-slate-500">Ainda não existem personas neste workspace.</p>';
         }
 
-        function openPersonaModal() {
+        function openPersonaModal(personaId = '') {
             if (state.currentUser?.role !== 'Gestor de Produto') return;
-            document.getElementById('persona-form').reset();
+            const persona = state.personas.find(item => item.id === personaId);
+            if (personaId && !persona) return;
+            state.personaEditingId = persona?.id || '';
+            document.getElementById('persona-name').value = persona?.name || '';
+            document.getElementById('persona-description').value = persona?.description || '';
+            document.getElementById('persona-modal-title').textContent = persona ? 'Editar Persona' : 'Nova Persona';
+            document.getElementById('persona-save-btn').textContent = persona ? 'Guardar alterações' : 'Guardar Persona';
             document.getElementById('persona-modal').classList.remove('hidden');
             document.getElementById('persona-modal').classList.add('flex');
             document.getElementById('persona-name').focus();
@@ -1184,25 +1199,51 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             modal.classList.add('hidden');
             modal.classList.remove('flex');
             document.getElementById('persona-form').reset();
+            state.personaEditingId = '';
+            document.getElementById('persona-modal-title').textContent = 'Nova Persona';
+            document.getElementById('persona-save-btn').textContent = 'Guardar Persona';
         }
 
         async function savePersona(event) {
             event.preventDefault();
             if (state.currentUser?.role !== 'Gestor de Produto' || !state.currentWorkspace) return;
+            const personaId = state.personaEditingId;
             const name = document.getElementById('persona-name').value.trim();
             const description = document.getElementById('persona-description').value.trim();
             try {
-                const persona = await api(`/sprints/personas?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, {
-                    method: 'POST',
+                const suffix = personaId ? `/${encodeURIComponent(personaId)}` : '';
+                const persona = await api(`/sprints/personas${suffix}?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, {
+                    method: personaId ? 'PUT' : 'POST',
                     body: { name, description }
                 });
-                state.personas = [...state.personas, persona].sort((a, b) => a.name.localeCompare(b.name));
+                state.personas = personaId
+                    ? state.personas.map(item => item.id === personaId ? persona : item)
+                    : [...state.personas, persona];
+                state.personas.sort((a, b) => a.name.localeCompare(b.name));
                 renderWorkspacePersonas();
                 closePersonaModal();
-                showToast('Persona criada com sucesso.');
+                showToast(personaId ? 'Persona atualizada com sucesso.' : 'Persona criada com sucesso.');
             } catch (err) {
                 showToast(err.message);
             }
+        }
+
+        function deletePersona(personaId) {
+            if (state.currentUser?.role !== 'Gestor de Produto' || !state.currentWorkspace) return;
+            const persona = state.personas.find(item => item.id === personaId);
+            if (!persona) return;
+            openModal('Eliminar Persona', `Eliminar a persona "${persona.name}"?`, async () => {
+                try {
+                    await api(`/sprints/personas/${encodeURIComponent(personaId)}?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, {
+                        method: 'DELETE'
+                    });
+                    state.personas = state.personas.filter(item => item.id !== personaId);
+                    renderWorkspacePersonas();
+                    showToast('Persona eliminada.');
+                } catch (err) {
+                    showToast(err.message);
+                }
+            });
         }
 
         function renderSprintTraceability() {
@@ -1882,7 +1923,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 'backlog': ['Gestão do Product Backlog', 'Priorização Kanban e tarefas'],
                 'sprints': ['Sprint Board & Requisitos', 'Planeamento de iterações e histórias'],
                 'roadmap': ['Roadmap Visual & Estatísticas', 'Linha do tempo e entregas'],
-                'teams': ['Gestão de Equipas e Papéis SCRUM', 'Workspaces e estrutura da equipa'],
+                'teams': ['Gestão de Workspaces, Equipas e Perfis', 'Organização do workspace e perfis globais'],
                 'settings': ['Configuração de Conta', 'Definições do perfil de utilizador']
             };
 
@@ -1933,8 +1974,10 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             } catch (err) {
                 showToast(err.message);
                 state.workspaces = [];
+                state.members = [];
             }
 
+            renderUserRoleManagement();
             const options = state.workspaces.map(w =>
                 `<option value="${esc(w.id)}">${esc(w.nome)}</option>`
             ).join('');
@@ -1978,6 +2021,59 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             }
         }
 
+        function renderUserRoleManagement() {
+            const container = document.getElementById('user-role-management-list');
+            if (!container) return;
+            if (state.currentUser?.role !== 'Gestor de Produto') {
+                container.innerHTML = '';
+                return;
+            }
+            if (!state.members.length) {
+                container.innerHTML = '<p class="text-xs text-slate-500">Não existem utilizadores para gerir.</p>';
+                return;
+            }
+
+            container.innerHTML = state.members.map(user => {
+                const isCurrentUser = user.id === state.currentUser?.id;
+                return `
+                    <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3">
+                        <div class="min-w-48">
+                            <p class="text-xs font-semibold text-slate-800">${esc(user.nome)}</p>
+                            <p class="text-[10px] text-slate-500">${esc(user.email)}</p>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <select id="user-role-${esc(user.id)}" ${isCurrentUser ? 'disabled' : ''} class="rounded-md border border-slate-200 bg-white p-2 text-xs">
+                                ${['Cliente', 'Developer', 'Gestor de Produto'].map(role => `
+                                    <option value="${esc(role)}" ${role === user.role ? 'selected' : ''}>${esc(role)}</option>
+                                `).join('')}
+                            </select>
+                            ${isCurrentUser
+                                ? '<span class="text-[10px] font-medium text-slate-500">Perfil fixo</span>'
+                                : `<button id="user-role-save-${esc(user.id)}" type="button" onclick="saveUserRole('${esc(user.id)}')" class="btn py-1.5 px-3 text-[10px]">Guardar perfil</button>`}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        async function saveUserRole(userId) {
+            if (state.currentUser?.role !== 'Gestor de Produto' || userId === state.currentUser.id) return;
+            const user = state.members.find(member => member.id === userId);
+            const role = document.getElementById(`user-role-${userId}`)?.value;
+            if (!user || !role || role === user.role) return;
+            try {
+                const updated = await api(`/workspaces/membros/${encodeURIComponent(userId)}/perfil`, {
+                    method: 'PUT',
+                    body: { role }
+                });
+                user.role = updated.role;
+                renderUserRoleManagement();
+                showToast(`Perfil de ${user.nome} atualizado.`);
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
         function renderTeams() {
             const container = document.getElementById('teams-container');
             if (!container) return;
@@ -2018,8 +2114,8 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                         `).join('') || '<p class="text-xs text-slate-400">Sem membros associados.</p>'}
                     </div>
                     ${eGestor ? `
-                    <div class="flex gap-2">
-                        <select id="member-${esc(team.id)}" class="p-2 border border-slate-200 rounded-md text-xs flex-1">
+                    <div class="flex flex-wrap gap-2">
+                        <select id="member-${esc(team.id)}" class="min-w-40 flex-1 rounded-md border border-slate-200 p-2 text-xs">
                             ${state.members.map(member => `<option value="${esc(member.id)}">${esc(member.nome)} (${esc(member.email)})</option>`).join('')}
                         </select>
                         <button onclick="addTeamMember('${esc(team.id)}')" class="btn py-1.5 px-3 text-[10px]"><i class="fa-solid fa-user-plus"></i> Adicionar</button>

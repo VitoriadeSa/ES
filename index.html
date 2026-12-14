@@ -757,7 +757,7 @@
                         </div>
                         <div class="flex justify-end gap-2 border-t border-slate-100 bg-slate-50 px-6 py-4">
                             <button type="button" onclick="closePersonaModal()" class="btn btn-outline">Cancelar</button>
-                            <button type="submit" class="btn">Guardar Persona</button>
+                            <button id="persona-save-btn" type="submit" class="btn">Guardar Persona</button>
                         </div>
                     </form>
                 </div>
@@ -916,6 +916,16 @@
                                 <button id="workspace-create-btn" onclick="createWorkspace()" class="btn py-2 px-3" title="Criar Workspace"><i class="fa-solid fa-plus"></i></button>
                                 <button onclick="editWorkspace()" class="btn py-2 px-3" title="Editar Workspace"><i class="fa-solid fa-pencil"></i></button>
                                 <button onclick="deleteWorkspace()" class="btn py-2 px-3" title="Eliminar Workspace"><i class="fa-solid fa-trash"></i></button>
+                        </div>
+                    </div>
+
+                    <div id="user-role-management-panel" data-manager-only class="hidden bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+                        <div class="border-b border-slate-100 pb-2">
+                            <h2 class="text-xs font-bold text-slate-800">Perfis dos Utilizadores</h2>
+                            <p class="mt-1 text-[11px] text-slate-500">Os perfis são globais e independentes das equipas e dos workspaces.</p>
+                        </div>
+                        <div id="user-role-management-list" class="space-y-2">
+                            <p class="text-xs text-slate-500">A carregar utilizadores...</p>
                         </div>
                     </div>
 

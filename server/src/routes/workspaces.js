@@ -1,9 +1,11 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const {
   Workspace,
   Equipa,
   MembroEquipa,
   Utilizador,
+  Perfil,
   Alteracao,
   Historico,
   Software,
@@ -11,6 +13,7 @@ const {
 const { GESTOR, autenticar, exigirPerfil } = require('../auth');
 
 const router = express.Router();
+const PERFIS_UTILIZADOR = ['Cliente', 'Developer', GESTOR];
 
 async function registarAlteracao(workspaceId, utilizadorId, entidade, acao, descricao) {
   await Alteracao.create({ workspaceId, utilizadorId, entidade, acao, descricao, dataHora: new Date() });
@@ -82,12 +85,42 @@ router.get('/', autenticar, async (req, res, next) => {
 
 router.get('/membros', autenticar, async (req, res, next) => {
   try {
-    const utilizadores = await Utilizador.find({}, 'nome email').sort({ nome: 1 });
+    const utilizadores = await Utilizador.find({}, 'nome email perfilId')
+      .populate('perfilId', 'nome')
+      .sort({ nome: 1 });
     res.json(utilizadores.map((u) => ({
       id: String(u._id),
       nome: u.nome,
       email: u.email,
+      role: u.perfilId?.nome || '',
     })));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/membros/:membroId/perfil', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.membroId)) {
+      return res.status(400).json({ error: 'Utilizador inválido.' });
+    }
+    if (req.params.membroId === req.utilizador.id) {
+      return res.status(403).json({ error: 'Não pode alterar o seu próprio perfil.' });
+    }
+    const role = req.body.role;
+    if (!PERFIS_UTILIZADOR.includes(role)) {
+      return res.status(400).json({ error: 'O perfil selecionado é inválido.' });
+    }
+    const [utilizador, perfil] = await Promise.all([
+      Utilizador.findById(req.params.membroId),
+      Perfil.findOne({ nome: role }),
+    ]);
+    if (!utilizador) return res.status(404).json({ error: 'Utilizador não encontrado.' });
+    if (!perfil) return res.status(500).json({ error: 'Perfil em falta. Execute database/mongo_init.js.' });
+
+    utilizador.perfilId = perfil._id;
+    await utilizador.save();
+    res.json({ id: String(utilizador._id), role: perfil.nome });
   } catch (err) {
     next(err);
   }

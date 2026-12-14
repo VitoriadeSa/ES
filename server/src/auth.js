@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const { Utilizador } = require('./models');
 
 const GESTOR = 'Gestor de Produto';
 
@@ -9,16 +10,25 @@ function assinar(utilizador, perfilNome) {
 }
 
 // Middleware: exige um token válido (cabeçalho Authorization: Bearer <token>)
-function autenticar(req, res, next) {
+async function autenticar(req, res, next) {
   const cabecalho = req.headers.authorization || '';
   const token = cabecalho.startsWith('Bearer ') ? cabecalho.slice(7) : null;
   if (!token) return res.status(401).json({ error: 'Sessão não iniciada.' });
+  let payload;
   try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET);
-    req.utilizador = { id: payload.sub, perfil: payload.perfil };
-    next();
+    payload = jwt.verify(token, process.env.JWT_SECRET);
   } catch {
-    res.status(401).json({ error: 'Sessão inválida ou expirada.' });
+    return res.status(401).json({ error: 'Sessão inválida ou expirada.' });
+  }
+  try {
+    const utilizador = await Utilizador.findById(payload.sub).populate('perfilId');
+    if (!utilizador || !utilizador.perfilId) {
+      return res.status(401).json({ error: 'Utilizador não encontrado.' });
+    }
+    req.utilizador = { id: String(utilizador._id), perfil: utilizador.perfilId.nome };
+    return next();
+  } catch (err) {
+    return next(err);
   }
 }
 

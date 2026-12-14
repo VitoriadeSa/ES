@@ -3,6 +3,7 @@ const { test, expect } = require('@playwright/test');
 const BASE_URL = process.env.APP_URL || 'http://localhost:3000';
 
 const gestorUser = {
+  id: 'm-4',
   email: 'gestor@nexuseng.pt',
   role: 'Gestor de Produto'
 };
@@ -23,9 +24,10 @@ const sampleWorkspaces = [
 ];
 
 const sampleMembers = [
-  { id: 'm-1', nome: 'João Santos', email: 'joao@nexuseng.pt' },
-  { id: 'm-2', nome: 'Maria Costa', email: 'maria@nexuseng.pt' },
-  { id: 'm-3', nome: 'Ana Ferreira', email: 'ana@nexuseng.pt' }
+  { id: 'm-1', nome: 'João Santos', email: 'joao@nexuseng.pt', role: 'Developer' },
+  { id: 'm-2', nome: 'Maria Costa', email: 'maria@nexuseng.pt', role: 'Cliente' },
+  { id: 'm-3', nome: 'Ana Ferreira', email: 'ana@nexuseng.pt', role: 'Gestor de Produto' },
+  { id: 'm-4', nome: 'Gestor de Produto', email: 'gestor@nexuseng.pt', role: 'Gestor de Produto' }
 ];
 
 const sampleTeams = [
@@ -272,7 +274,9 @@ test.describe('C2 - Workspaces e Equipas (NexusEng)', () => {
     await expect(page.locator('#workspace-modal')).toBeVisible();
   });
 
-  test('Criar equipa e adicionar membro como Gestor de Produto', async ({ page }) => {
+  test('Adicionar membro à equipa e gerir perfis globalmente como Gestor de Produto', async ({ page }) => {
+    let membroAdicionado;
+    let perfilAtualizado;
     await autenticarComMock(page);
     await page.route('**/api/workspaces/ws-alpha/equipas', async (route) => {
       if (route.request().method() === 'GET') {
@@ -284,7 +288,16 @@ test.describe('C2 - Workspaces e Equipas (NexusEng)', () => {
       }
     });
     await page.route('**/api/workspaces/ws-alpha/equipas/team-1/membros', async (route) => {
+      membroAdicionado = route.request().postDataJSON();
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+    });
+    await page.route('**/api/workspaces/membros/m-2/perfil', async (route) => {
+      perfilAtualizado = route.request().postDataJSON();
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: 'm-2', role: perfilAtualizado.role })
+      });
     });
 
     page.on('dialog', async (dialog) => {
@@ -297,8 +310,22 @@ test.describe('C2 - Workspaces e Equipas (NexusEng)', () => {
     await expect(page.locator('#toast-container')).toContainText(/equipa criada/i);
 
     await page.selectOption('#member-team-1', 'm-2');
+    await expect(page.locator('#member-role-team-1')).toHaveCount(0);
     await page.click('#teams-container button:has-text("Adicionar") >> nth=0');
     await expect(page.locator('#toast-container')).toContainText(/membro associado à equipa/i);
+    expect(membroAdicionado).toMatchObject({
+      acao: 'adicionar',
+      membroId: 'm-2',
+      papel: 'DEVELOPER'
+    });
+
+    await expect(page.locator('#user-role-management-panel')).toBeVisible();
+    await expect(page.locator('#user-role-m-4')).toBeDisabled();
+    await expect(page.locator('#user-role-save-m-4')).toHaveCount(0);
+    await page.selectOption('#user-role-m-2', 'Developer');
+    await page.click('#user-role-save-m-2');
+    await expect(page.locator('#toast-container')).toContainText(/perfil de maria costa atualizado/i);
+    expect(perfilAtualizado).toEqual({ role: 'Developer' });
   });
 
   for (const user of [developerUser, clienteUser]) {
@@ -313,6 +340,7 @@ test.describe('C2 - Workspaces e Equipas (NexusEng)', () => {
 
       await page.click('#nav-teams');
       await expect(page.locator('#workspace-management-panel')).toBeHidden();
+      await expect(page.locator('#user-role-management-panel')).toBeHidden();
       await expect(page.locator('#workspace-create-btn')).toBeHidden();
       await expect(page.locator('#team-create-btn')).toBeHidden();
       await expect(page.locator('#teams-container')).toContainText('Equipa 1');
