@@ -75,7 +75,7 @@ test('permissoes: autor só altera pedidos pendentes; gestor decide só pendente
 
 test('toPedidoDTO expõe etiquetas, estado traduzido e permissões', () => {
   const dto = toPedidoDTO(
-    { _id: 'abc123456789', autorId: 'u1', titulo: 'T', estado: 'REJEITADO', versoes: [{ numero: 1, titulo: 'T', data: new Date(0) }] },
+    { _id: 'abc123456789', autorId: 'u1', titulo: 'T', estado: 'REJEITADO', funcionalidadeId: 'feature1', versoes: [{ numero: 1, titulo: 'T', data: new Date(0) }] },
     { tags: ['A', 'B'], permissoes: { podeEditar: true } }
   );
   assert.equal(dto.status, 'REJECTED');
@@ -83,6 +83,7 @@ test('toPedidoDTO expõe etiquetas, estado traduzido e permissões', () => {
   assert.deepEqual(dto.tags, ['A', 'B']);
   assert.equal(dto.canEdit, true);
   assert.equal(dto.canDelete, false);
+  assert.equal(dto.featureId, 'feature1');
   assert.equal(dto.versions[0].number, 1);
 });
 
