@@ -17,9 +17,19 @@ test('normalizarEtiquetas limpa, tira repetidos e aceita texto separado por vír
   assert.deepEqual(normalizarEtiquetas([]), []);
 });
 
-test('normalizarEtiquetas rejeita demasiadas etiquetas ou nomes longos', () => {
+test('normalizarEtiquetas rejeita demasiadas etiquetas', () => {
   assert.equal(normalizarEtiquetas(['1', '2', '3', '4', '5', '6']), null);
+});
+
+test('normalizarEtiquetas aceita etiquetas com 29 e 30 caracteres e rejeita 31', () => {
+  assert.deepEqual(normalizarEtiquetas(['x'.repeat(29)]), ['x'.repeat(29)]);
+  assert.deepEqual(normalizarEtiquetas(['x'.repeat(30)]), ['x'.repeat(30)]);
   assert.equal(normalizarEtiquetas(['x'.repeat(31)]), null);
+});
+
+test('normalizarEtiquetas aceita os limites máximos de etiquetas e comprimento', () => {
+  const etiquetas = ['x'.repeat(30), 'API', 'UI', 'Backend', 'UX'];
+  assert.deepEqual(normalizarEtiquetas(etiquetas), etiquetas);
 });
 
 test('construirFiltro combina texto, estado, etiquetas e autor', () => {

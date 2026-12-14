@@ -1,3 +1,7 @@
+// ESTES TESTES FUNCIONAM COMO TESTES BLACK-BOX PARA A INTERFACE
+// usam o browser, simulam ações do utilizador e verificam resultados observáveis,
+//  sem testar diretamente funções internas.
+
 const { test, expect } = require('@playwright/test');
 
 const BASE_URL = process.env.APP_URL || 'http://localhost:3000';
