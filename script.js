@@ -2599,22 +2599,19 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             }
         }
 
-        async function handleCreateRequest(e) {
-            e.preventDefault();
+        function buildRequestPayload() {
             const tags = splitTags(document.getElementById('req-tag').value);
             const nomesUnicos = new Set(tags.map(tag => tag.toLocaleLowerCase()));
-            if (nomesUnicos.size > 5 || tags.some(tag => tag.length > 30)) {
-                showToast('Etiquetas inválidas (máximo 5, até 30 caracteres cada).');
-                return;
-            }
-            const payload = {
+            if (nomesUnicos.size > 5 || tags.some(tag => tag.length > 30)) return null;
+            return {
                 title: document.getElementById('req-title').value,
                 tags,
                 description: document.getElementById('req-desc').value,
                 featureId: document.querySelector('#request-backlog-features input[name="requestFeatureId"]:checked')?.value || '',
             };
-            const button = e.currentTarget.querySelector('button[type="submit"]');
-            button.disabled = true;
+        }
+
+        async function checkRequestSimilarity(payload) {
             try {
                 const { semelhantes } = await api('/pedidos/semelhantes', {
                     method: 'POST',
@@ -2633,6 +2630,20 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                     [],
                     true
                 );
+            }
+        }
+
+        async function handleCreateRequest(e) {
+            e.preventDefault();
+            const payload = buildRequestPayload();
+            if (!payload) {
+                showToast('Etiquetas inválidas (máximo 5, até 30 caracteres cada).');
+                return;
+            }
+            const button = e.currentTarget.querySelector('button[type="submit"]');
+            button.disabled = true;
+            try {
+                await checkRequestSimilarity(payload);
             } finally {
                 button.disabled = false;
             }
