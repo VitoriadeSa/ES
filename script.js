@@ -251,9 +251,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         function renderNotifications() {
             const container = document.getElementById('dashboard-notifications');
             if (!container) return;
-            const naoLidas = state.notifications.filter((notificacao) =>
-                !(notificacao.lida ?? notificacao.read)
-            );
+            
             if (!state.notifications.length) {
                 container.innerHTML = '<p class="text-xs text-slate-500">Não existem notificações.</p>';
                 return;
