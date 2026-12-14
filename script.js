@@ -2,6 +2,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         const TOKEN_KEY = 'nexuseng_token';
         const DASHBOARD_ACTIVITY_LIMIT = 5;
         const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
+        const MAX_TEAM_MEMBERS = 12;
 
         const state = {
             currentUser: null,
@@ -2198,6 +2199,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                             <button onclick="deleteTeam('${esc(team.id)}')" class="btn py-1 px-2 text-[10px]" title="Eliminar equipa"><i class="fa-solid fa-trash"></i></button>
                         </div>` : ''}
                     </div>
+                    <p class="text-[10px] text-slate-500">${team.membros.length}/${MAX_TEAM_MEMBERS} membros</p>
                     <div class="space-y-1">
                         ${team.membros.map(member => `
                             <div class="flex items-center justify-between border-b border-slate-100 py-1.5 text-xs">
@@ -2214,10 +2216,10 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                     </div>
                     ${eGestor ? `
                     <div class="flex flex-wrap gap-2">
-                        <select id="member-${esc(team.id)}" class="min-w-40 flex-1 rounded-md border border-slate-200 p-2 text-xs">
+                        <select id="member-${esc(team.id)}" ${team.membros.length >= MAX_TEAM_MEMBERS ? 'disabled' : ''} class="min-w-40 flex-1 rounded-md border border-slate-200 p-2 text-xs disabled:cursor-not-allowed disabled:opacity-50">
                             ${state.members.map(member => `<option value="${esc(member.id)}">${esc(member.nome)} (${esc(member.email)})</option>`).join('')}
                         </select>
-                        <button onclick="addTeamMember('${esc(team.id)}')" class="btn py-1.5 px-3 text-[10px]"><i class="fa-solid fa-user-plus"></i> Adicionar</button>
+                        <button onclick="addTeamMember('${esc(team.id)}')" ${team.membros.length >= MAX_TEAM_MEMBERS ? 'disabled title="Limite de 12 membros atingido."' : ''} class="btn py-1.5 px-3 text-[10px] disabled:cursor-not-allowed disabled:opacity-50"><i class="fa-solid fa-user-plus"></i> Adicionar</button>
                     </div>` : ''}
                 </div>
             `).join('');
@@ -2341,6 +2343,8 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         }
 
         async function addTeamMember(teamId) {
+            const team = state.teams.find(item => item.id === teamId);
+            if (!team || team.membros.length >= MAX_TEAM_MEMBERS) return;
             const membroId = document.getElementById(`member-${teamId}`)?.value;
             if (!membroId) return;
             try {

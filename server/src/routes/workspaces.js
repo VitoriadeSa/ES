@@ -14,6 +14,8 @@ const { GESTOR, autenticar, exigirPerfil } = require('../auth');
 
 const router = express.Router();
 const PERFIS_UTILIZADOR = ['Cliente', 'Developer', GESTOR];
+const MAX_MEMBROS_EQUIPA = 12;
+const ERRO_LIMITE_MEMBROS = `Uma equipa pode ter no máximo ${MAX_MEMBROS_EQUIPA} membros.`;
 
 async function registarAlteracao(workspaceId, utilizadorId, entidade, acao, descricao) {
   await Alteracao.create({ workspaceId, utilizadorId, entidade, acao, descricao, dataHora: new Date() });
@@ -226,9 +228,15 @@ router.post('/:id/equipas', autenticar, exigirPerfil(GESTOR), async (req, res, n
 
     const nome = String(req.body.nome || '').trim();
     if (!nome) return res.status(400).json({ error: 'O nome da equipa é obrigatório.' });
-    const equipa = await Equipa.create({ nome, workspaceId: workspace._id });
-
     const membros = Array.isArray(req.body.membros) ? req.body.membros : [];
+    const membroIds = membros
+      .map((membro) => (typeof membro === 'string' ? membro : membro?.id))
+      .filter(Boolean);
+    if (new Set(membroIds.map((id) => String(id).toLowerCase())).size > MAX_MEMBROS_EQUIPA) {
+      return res.status(400).json({ error: ERRO_LIMITE_MEMBROS });
+    }
+
+    const equipa = await Equipa.create({ nome, workspaceId: workspace._id });
     for (const membro of membros) {
       const utilizadorId = typeof membro === 'string' ? membro : membro.id;
       const papel = typeof membro === 'string' ? 'DEVELOPER' : (membro.papel || 'DEVELOPER');
@@ -307,6 +315,10 @@ router.put('/:workspaceId/equipas/:equipaId/membros', autenticar, exigirPerfil(G
     if (!membroId) return res.status(400).json({ error: 'O membro é obrigatório.' });
 
     if (acao === 'adicionar') {
+      const jaAssociado = await MembroEquipa.exists({ equipaId: equipa._id, utilizadorId: membroId });
+      if (!jaAssociado && await MembroEquipa.countDocuments({ equipaId: equipa._id }) >= MAX_MEMBROS_EQUIPA) {
+        return res.status(400).json({ error: ERRO_LIMITE_MEMBROS });
+      }
       await MembroEquipa.updateOne(
         { equipaId: equipa._id, utilizadorId: membroId },
         { $set: { papel: papel || 'DEVELOPER' } },
@@ -319,6 +331,10 @@ router.put('/:workspaceId/equipas/:equipaId/membros', autenticar, exigirPerfil(G
       const destino = await Equipa.findById(equipaDestinoId);
       if (!destino || String(destino.workspaceId) !== req.params.workspaceId) {
         return res.status(404).json({ error: 'Equipa de destino não encontrada.' });
+      }
+      const jaAssociadoNoDestino = await MembroEquipa.exists({ equipaId: destino._id, utilizadorId: membroId });
+      if (!jaAssociadoNoDestino && await MembroEquipa.countDocuments({ equipaId: destino._id }) >= MAX_MEMBROS_EQUIPA) {
+        return res.status(400).json({ error: ERRO_LIMITE_MEMBROS });
       }
       await MembroEquipa.deleteOne({ equipaId: equipa._id, utilizadorId: membroId });
       await MembroEquipa.updateOne(

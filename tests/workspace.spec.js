@@ -345,6 +345,77 @@ test.describe('C2 - Workspaces e Equipas (NexusEng)', () => {
     expect(perfilAtualizado).toEqual({ role: 'Developer' });
   });
 
+  test('Permite equipas vazias e bloqueia a adição acima de 12 membros', async ({ page }) => {
+    const members = Array.from({ length: 12 }, (_, index) => ({
+      id: `m-limit-${index + 1}`,
+      nome: `Membro ${index + 1}`,
+      email: `membro${index + 1}@nexuseng.pt`,
+      role: 'Developer'
+    }));
+    const teamsByWs = {
+      'ws-alpha': [
+        {
+          id: 'team-limit',
+          nome: 'Equipa limite',
+          membros: members.slice(0, 11).map(({ id, nome }) => ({ id, nome, papel: 'DEVELOPER' }))
+        },
+        { id: 'team-empty', nome: 'Equipa vazia', membros: [] }
+      ]
+    };
+    let pedidosAdicao = 0;
+    await autenticarComMock(page, gestorUser, sampleWorkspaces, teamsByWs, members);
+    await page.route('**/api/workspaces/ws-alpha/equipas/team-limit/membros', async (route) => {
+      const { acao, membroId } = route.request().postDataJSON();
+      pedidosAdicao += 1;
+      const team = teamsByWs['ws-alpha'][0];
+      if (acao === 'adicionar' && team.membros.length < 12) {
+        const member = members.find((item) => item.id === membroId);
+        team.membros.push({ id: member.id, nome: member.nome, papel: 'DEVELOPER' });
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(team) });
+        return;
+      }
+      await route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Uma equipa pode ter no máximo 12 membros.' })
+      });
+    });
+    await page.route('**/api/workspaces/ws-alpha/equipas/team-empty/membros', async (route) => {
+      const { membroId } = route.request().postDataJSON();
+      const member = members.find((item) => item.id === membroId);
+      teamsByWs['ws-alpha'][1].membros.push({ id: member.id, nome: member.nome, papel: 'DEVELOPER' });
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(teamsByWs['ws-alpha'][1]) });
+    });
+    await page.route('**/api/workspaces/ws-alpha/equipas/team-empty/membros/*', async (route) => {
+      const membroId = route.request().url().split('/').pop();
+      teamsByWs['ws-alpha'][1].membros = teamsByWs['ws-alpha'][1].membros.filter((member) => member.id !== membroId);
+      await route.fulfill({ status: 204 });
+    });
+
+    await page.goto(`${BASE_URL}/`);
+    await page.click('#nav-teams');
+
+    const teamLimit = page.locator('#teams-container > div').filter({ hasText: 'Equipa limite' });
+    const teamEmpty = page.locator('#teams-container > div').filter({ hasText: 'Equipa vazia' });
+    await expect(teamLimit).toContainText('11/12 membros');
+    await expect(teamEmpty).toContainText('0/12 membros');
+    await expect(teamEmpty).toContainText('Sem membros associados.');
+    await expect(teamEmpty.getByRole('button', { name: /adicionar/i })).toBeEnabled();
+
+    await page.selectOption('#member-team-empty', 'm-limit-1');
+    await teamEmpty.getByRole('button', { name: /adicionar/i }).click();
+    await expect(teamEmpty).toContainText('1/12 membros');
+    await teamEmpty.locator('button[title="Remover membro"]').click();
+    await expect(teamEmpty).toContainText('0/12 membros');
+    await expect(teamEmpty).toContainText('Sem membros associados.');
+
+    await page.selectOption('#member-team-limit', 'm-limit-12');
+    await teamLimit.getByRole('button', { name: /adicionar/i }).click();
+    await expect(teamLimit).toContainText('12/12 membros');
+    await expect(teamLimit.getByRole('button', { name: /adicionar/i })).toBeDisabled();
+    expect(pedidosAdicao).toBe(1);
+  });
+
   for (const user of [developerUser, clienteUser]) {
     test(`${user.role} não vê a lista de pedidos nem a gestão de workspaces`, async ({ page }) => {
       await autenticarComMock(page, user);
