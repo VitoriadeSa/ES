@@ -314,6 +314,7 @@ test.describe('C2 - Workspaces e Equipas (NexusEng)', () => {
       await page.click('#nav-teams');
       await expect(page.locator('#workspace-management-panel')).toBeHidden();
       await expect(page.locator('#workspace-create-btn')).toBeHidden();
+      await expect(page.locator('#team-create-btn')).toBeHidden();
       await expect(page.locator('#teams-container')).toContainText('Equipa 1');
       await expect(page.locator('#teams-container button[title="Eliminar equipa"]')).toHaveCount(0);
       await expect(page.locator('#teams-container button:has-text("Adicionar")')).toHaveCount(0);

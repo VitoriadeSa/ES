@@ -11,6 +11,7 @@ const {
   Funcionalidade,
   Pedido,
   UserStory,
+  Persona,
 } = require('../models');
 const { GESTOR, autenticar, exigirPerfil } = require('../auth');
 const { registarAlteracao, atualizarCicloFuncionalidade } = require('../servicos');
@@ -337,7 +338,48 @@ router.get('/user-stories', autenticar, async (req, res, next) => {
   }
 });
 
-router.post('/user-stories', autenticar, exigirPerfil(GESTOR, 'Developer'), async (req, res, next) => {
+router.get('/personas', autenticar, async (req, res, next) => {
+  try {
+    const context = await contextoWorkspace(req, res);
+    if (!context) return;
+    const personas = await Persona.find({ softwareId: context.software._id }).sort({ nome: 1, _id: 1 });
+    res.json(personas.map((persona) => ({
+      id: String(persona._id),
+      name: persona.nome,
+      description: persona.descricao || '',
+    })));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/personas', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
+  try {
+    const context = await contextoWorkspace(req, res);
+    if (!context) return;
+    const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+    const description = typeof req.body.description === 'string' ? req.body.description.trim() : '';
+    if (!name) return res.status(400).json({ error: 'O nome da persona é obrigatório.' });
+    if (name.length > 100) return res.status(400).json({ error: 'O nome da persona não pode exceder 100 caracteres.' });
+    if (description.length > 2000) return res.status(400).json({ error: 'A descrição da persona não pode exceder 2000 caracteres.' });
+
+    const persona = await Persona.create({
+      softwareId: context.software._id,
+      nome: name,
+      descricao: description,
+    });
+    await registarAlteracao(context.workspace._id, req.utilizador.id, 'Persona', 'criar', `Persona "${name}" criada`);
+    res.status(201).json({
+      id: String(persona._id),
+      name: persona.nome,
+      description: persona.descricao || '',
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/user-stories', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
     const context = await contextoWorkspace(req, res);
     if (!context) return;
@@ -388,7 +430,7 @@ router.post('/user-stories', autenticar, exigirPerfil(GESTOR, 'Developer'), asyn
   }
 });
 
-router.put('/user-stories/:storyId', autenticar, exigirPerfil(GESTOR, 'Developer'), async (req, res, next) => {
+router.put('/user-stories/:storyId', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
     const context = await contextoWorkspace(req, res);
     if (!context) return;
@@ -440,7 +482,7 @@ router.put('/user-stories/:storyId', autenticar, exigirPerfil(GESTOR, 'Developer
   }
 });
 
-router.delete('/user-stories/:storyId', autenticar, exigirPerfil(GESTOR, 'Developer'), async (req, res, next) => {
+router.delete('/user-stories/:storyId', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
     const context = await contextoWorkspace(req, res);
     if (!context) return;
@@ -453,7 +495,7 @@ router.delete('/user-stories/:storyId', autenticar, exigirPerfil(GESTOR, 'Develo
   }
 });
 
-router.delete('/user-stories/:storyId/criteria/:criterionId', autenticar, exigirPerfil(GESTOR, 'Developer'), async (req, res, next) => {
+router.delete('/user-stories/:storyId/criteria/:criterionId', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
     const context = await contextoWorkspace(req, res);
     if (!context) return;
@@ -473,7 +515,7 @@ router.delete('/user-stories/:storyId/criteria/:criterionId', autenticar, exigir
   }
 });
 
-router.post('/user-stories/criterios/sugestoes', autenticar, exigirPerfil(GESTOR, 'Developer'), async (req, res, next) => {
+router.post('/user-stories/criterios/sugestoes', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
     const context = await contextoWorkspace(req, res);
     if (!context) return;
@@ -500,7 +542,7 @@ router.post('/user-stories/criterios/sugestoes', autenticar, exigirPerfil(GESTOR
   }
 });
 
-router.post('/user-stories/sugestoes', autenticar, exigirPerfil(GESTOR, 'Developer'), async (req, res, next) => {
+router.post('/user-stories/sugestoes', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
     const context = await contextoWorkspace(req, res);
     if (!context) return;
@@ -532,7 +574,7 @@ router.post('/user-stories/sugestoes', autenticar, exigirPerfil(GESTOR, 'Develop
   }
 });
 
-router.post('/user-stories/:storyId/implementations', autenticar, exigirPerfil(GESTOR, 'Developer'), async (req, res, next) => {
+router.post('/user-stories/:storyId/implementations', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
     const context = await contextoWorkspace(req, res);
     if (!context) return;
@@ -549,7 +591,7 @@ router.post('/user-stories/:storyId/implementations', autenticar, exigirPerfil(G
   }
 });
 
-router.put('/user-stories/:storyId/implementations/:implementationId', autenticar, exigirPerfil(GESTOR, 'Developer'), async (req, res, next) => {
+router.put('/user-stories/:storyId/implementations/:implementationId', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
     const context = await contextoWorkspace(req, res);
     if (!context) return;
@@ -571,7 +613,7 @@ router.put('/user-stories/:storyId/implementations/:implementationId', autentica
   }
 });
 
-router.delete('/user-stories/:storyId/implementations/:implementationId', autenticar, exigirPerfil(GESTOR, 'Developer'), async (req, res, next) => {
+router.delete('/user-stories/:storyId/implementations/:implementationId', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
     const context = await contextoWorkspace(req, res);
     if (!context) return;
@@ -829,7 +871,7 @@ router.delete('/:sprintId/items/:featureId/implementation', autenticar, exigirPe
   }
 });
 
-router.post('/:sprintId/items/:featureId/user-stories/sugestoes', autenticar, exigirPerfil(GESTOR, 'Developer'), async (req, res, next) => {
+router.post('/:sprintId/items/:featureId/user-stories/sugestoes', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
     const context = await contextoWorkspace(req, res);
     if (!context) return;
@@ -907,7 +949,7 @@ router.post('/:sprintId/items/:featureId/user-stories/sugestoes', autenticar, ex
   }
 });
 
-router.post('/:sprintId/items/:featureId/user-stories', autenticar, exigirPerfil(GESTOR, 'Developer'), async (req, res, next) => {
+router.post('/:sprintId/items/:featureId/user-stories', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
     const context = await contextoWorkspace(req, res);
     if (!context) return;
@@ -935,7 +977,7 @@ router.post('/:sprintId/items/:featureId/user-stories', autenticar, exigirPerfil
   }
 });
 
-router.put('/:sprintId/items/:featureId/user-stories/:storyId', autenticar, exigirPerfil(GESTOR, 'Developer'), async (req, res, next) => {
+router.put('/:sprintId/items/:featureId/user-stories/:storyId', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
     const context = await contextoWorkspace(req, res);
     if (!context) return;
@@ -983,7 +1025,7 @@ router.put('/:sprintId/items/:featureId/user-stories/:storyId', autenticar, exig
   }
 });
 
-router.post('/:sprintId/items/:featureId/user-stories/:storyId/implementations', autenticar, exigirPerfil(GESTOR, 'Developer'), async (req, res, next) => {
+router.post('/:sprintId/items/:featureId/user-stories/:storyId/implementations', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
     const context = await contextoWorkspace(req, res);
     if (!context) return;

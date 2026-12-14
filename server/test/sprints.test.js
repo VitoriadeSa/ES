@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const mongoose = require('mongoose');
-const { Funcionalidade, UserStory } = require('../src/models');
+const { Funcionalidade, Persona, UserStory } = require('../src/models');
 
 test('estado de sprint aceita os quatro estados do board', async () => {
   const funcionalidade = new Funcionalidade({
@@ -58,4 +58,16 @@ test('implementação pode ser associada apenas pelo URL', async () => {
 
   await assert.doesNotReject(() => story.validate());
   assert.equal(story.implementacoes[0].url, 'https://github.com/acme/repo/commit/abc123');
+});
+
+test('persona pode guardar nome e descrição sem depender do Ollama', async () => {
+  const persona = new Persona({
+    softwareId: new mongoose.Types.ObjectId(),
+    nome: 'Gestora de projeto',
+    descricao: 'Coordena as entregas da equipa.',
+  });
+
+  await assert.doesNotReject(() => persona.validate());
+  assert.equal(persona.nome, 'Gestora de projeto');
+  assert.equal(persona.descricao, 'Coordena as entregas da equipa.');
 });
