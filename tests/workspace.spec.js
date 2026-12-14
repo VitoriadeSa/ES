@@ -7,9 +7,14 @@ const gestorUser = {
   role: 'Gestor de Produto'
 };
 
-const membroUser = {
-  email: 'membro@nexuseng.pt',
-  role: 'Membro'
+const developerUser = {
+  email: 'developer@nexuseng.pt',
+  role: 'Developer'
+};
+
+const clienteUser = {
+  email: 'cliente@nexuseng.pt',
+  role: 'Cliente'
 };
 
 const sampleWorkspaces = [
@@ -152,6 +157,7 @@ test.describe('C2 - Workspaces e Equipas (NexusEng)', () => {
     await page.click('#nav-teams');
 
     await expect(page.locator('#page-teams')).toBeVisible();
+    await expect(page.locator('#workspace-management-panel')).toBeVisible();
     await expect(page.locator('#teams-workspace-select')).toHaveValue('ws-alpha');
     await expect(page.locator('#teams-current-workspace')).toHaveText('Alpha');
     await expect(page.locator('#teams-container')).toContainText('Equipa 1');
@@ -295,14 +301,22 @@ test.describe('C2 - Workspaces e Equipas (NexusEng)', () => {
     await expect(page.locator('#toast-container')).toContainText(/membro associado à equipa/i);
   });
 
-  test('Utilizador sem papel de Gestor de Produto não vê controlos de gestão de equipas', async ({ page }) => {
-    await autenticarComMock(page, membroUser);
+  for (const user of [developerUser, clienteUser]) {
+    test(`${user.role} não vê a lista de pedidos nem a gestão de workspaces`, async ({ page }) => {
+      await autenticarComMock(page, user);
 
-    await page.goto(`${BASE_URL}/`);
-    await page.click('#nav-teams');
+      await page.goto(`${BASE_URL}/`);
+      await expect(page.locator('#nav-requests-list')).toBeHidden();
+      await page.evaluate(() => navigateTo('requests-list'));
+      await expect(page.locator('#page-requests-list')).toBeHidden();
+      await expect(page.locator('#page-voting')).toBeVisible();
 
-    await expect(page.locator('#teams-container')).toContainText('Equipa 1');
-    await expect(page.locator('#teams-container button[title="Eliminar equipa"]')).toHaveCount(0);
-    await expect(page.locator('#teams-container button:has-text("Adicionar")')).toHaveCount(0);
-  });
+      await page.click('#nav-teams');
+      await expect(page.locator('#workspace-management-panel')).toBeHidden();
+      await expect(page.locator('#workspace-create-btn')).toBeHidden();
+      await expect(page.locator('#teams-container')).toContainText('Equipa 1');
+      await expect(page.locator('#teams-container button[title="Eliminar equipa"]')).toHaveCount(0);
+      await expect(page.locator('#teams-container button:has-text("Adicionar")')).toHaveCount(0);
+    });
+  }
 });

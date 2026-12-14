@@ -270,7 +270,7 @@
                         <span>Dashboard</span>
                     </a>
                 </li>
-                <li>
+                <li data-manager-only class="hidden">
                     <a href="#" onclick="navigateTo('requests-list', event)" id="nav-requests-list" class="sidebar-item flex items-center gap-3 px-5 py-3 text-slate-600 hover:bg-orange-50 hover:text-orange-600 transition">
                         <i class="fa-solid fa-list-check w-4 text-center"></i>
                         <span>Lista de Pedidos</span>
@@ -870,7 +870,7 @@
                 <section id="page-teams" class="view-panel hidden space-y-6">
                     
                     <!-- Workspaces -->
-                    <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+                    <div id="workspace-management-panel" data-manager-only class="hidden bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
                         <h2 class="text-xs font-bold text-slate-800 border-b pb-2">Gestão de Workspaces</h2>
                         
                         <div class="flex flex-wrap items-center gap-2 text-xs">
