@@ -70,6 +70,7 @@ const Pedido = model(
     {
       softwareId: { type: ObjectId, ref: 'Software', required: true, index: true },
       autorId: { type: ObjectId, ref: 'Utilizador', required: true },
+      funcionalidadeId: { type: ObjectId, ref: 'Funcionalidade', index: true },
       titulo: { type: String, required: true },
       descricao: String,
       estado: {
