@@ -3078,15 +3078,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             closeModal();
         });
 		
-		function toggleReleaseForm() {
-			const form = document.getElementById('release-form-container');
-			if (form) {
-				form.classList.toggle('hidden');
-				if (!form.classList.contains('hidden')) {
-					form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-				}
-			}
-		}
+		
 
         // Inicialização: se já houver sessão guardada, entra diretamente
         window.onload = async function() {
