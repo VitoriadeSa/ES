@@ -614,22 +614,26 @@
                         </div>
                     </div>
 
-                    <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+                    <div id="workspace-personas-panel" class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                            <div>
+                                <h3 class="text-sm font-bold text-slate-800">Personas</h3>
+                                <p class="mt-1 text-xs text-slate-500">Gira as personas do workspace independentemente das User Stories.</p>
+                            </div>
+                            <button id="persona-create-btn" type="button" onclick="openPersonaModal()" class="btn hidden py-2 px-3"><i class="fa-solid fa-plus"></i> Nova Persona</button>
+                        </div>
+                        <div id="workspace-personas" class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <p class="text-xs text-slate-400">A carregar personas...</p>
+                        </div>
+                    </div>
+
+                    <div id="workspace-stories-panel" class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
                         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
                             <div>
                                 <h3 class="text-sm font-bold text-slate-800">User Stories e Critérios de Aceitação</h3>
                                 <p class="mt-1 text-xs text-slate-500">Independentes das sprints; a associação a uma funcionalidade é opcional.</p>
                             </div>
                             <button id="user-story-create-btn" type="button" onclick="openSprintStoryModal()" class="btn hidden py-2 px-3"><i class="fa-solid fa-plus"></i> Nova User Story</button>
-                        </div>
-                        <div class="space-y-2 border-b border-slate-100 pb-4">
-                            <div class="flex items-center justify-between gap-2">
-                                <h4 class="text-xs font-bold text-slate-700">Personas</h4>
-                                <button id="persona-create-btn" type="button" onclick="openPersonaModal()" class="btn hidden py-1.5 px-3 text-[10px]"><i class="fa-solid fa-plus"></i> Nova Persona</button>
-                            </div>
-                            <div id="workspace-personas" class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                                <p class="text-xs text-slate-400">A carregar personas...</p>
-                            </div>
                         </div>
                         <div id="workspace-user-stories" class="grid grid-cols-1 gap-3 lg:grid-cols-2">
                             <p class="text-xs text-slate-400">A carregar User Stories...</p>

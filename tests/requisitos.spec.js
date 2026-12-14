@@ -348,6 +348,8 @@ test.describe('C6 - Engenharia de Requisitos de um Workspace', () => {
     await setupC6Mocks(page);
     await loginAndOpenSprints(page);
 
+    await expect(page.locator('#workspace-personas-panel #workspace-personas')).toHaveCount(1);
+    await expect(page.locator('#workspace-stories-panel #workspace-personas')).toHaveCount(0);
     await page.click('#persona-create-btn');
     await expect(page.locator('#persona-modal')).toBeVisible();
     await page.fill('#persona-name', 'Gestora de projeto');
