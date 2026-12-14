@@ -12,6 +12,11 @@ const MOCK_WORKSPACES = [
   { id: 'workspace-1', nome: 'Workspace 1', descricao: 'Workspace principal', softwareNome: 'NexusEng' }
 ];
 
+const MOCK_FEATURES = [
+  { id: 'feature-1', title: 'Exportar relatórios', description: 'Exportar relatórios em PDF.', state: 'POR_FAZER' },
+  { id: 'feature-2', title: 'Autenticação SSO', description: 'Permitir autenticação SSO.', state: 'EM_PROGRESSO' }
+];
+
 const INITIAL_TAGS = [
   { id: 'tag-api', nome: 'API', total: 1 },
   { id: 'tag-security', nome: 'Segurança', total: 1 }
@@ -43,6 +48,7 @@ const INITIAL_REQUESTS = [
 async function setupC4Mocks(page, user = MOCK_USER, semelhantes = []) {
   let requests = JSON.parse(JSON.stringify(INITIAL_REQUESTS));
   let tags = JSON.parse(JSON.stringify(INITIAL_TAGS));
+  let submittedPayload;
 
   await page.route('**/api/**', async (route) => {
     const req = route.request();
@@ -69,7 +75,7 @@ async function setupC4Mocks(page, user = MOCK_USER, semelhantes = []) {
       return json([]);
     }
     if (pathname === '/api/backlog' && method === 'GET') {
-      return json({ items: [], options: { requests: [], teams: [], sprints: [], releases: [] } });
+      return json({ items: MOCK_FEATURES, options: { requests: [], teams: [], sprints: [], releases: [] } });
     }
     if (pathname === '/api/backlog/history' && method === 'GET') {
       return json([]);
@@ -121,6 +127,7 @@ async function setupC4Mocks(page, user = MOCK_USER, semelhantes = []) {
 
     if (pathname === '/api/pedidos' && method === 'POST') {
       const body = req.postDataJSON() || {};
+      submittedPayload = body;
       const nextNum = requests.length + 1;
       const created = {
         id: `req-${nextNum}`,
@@ -179,6 +186,7 @@ async function setupC4Mocks(page, user = MOCK_USER, semelhantes = []) {
 
     return json({ ok: true });
   });
+  return { getSubmittedPayload: () => submittedPayload };
 }
 
 async function loginAndOpenRequests(page) {
@@ -205,6 +213,26 @@ test.describe('C4 - Gestão de Pedidos de Funcionalidades', () => {
 
     await expect(page.locator('#page-requests-list')).toBeVisible();
     await expect(page.locator('#table-pending-body')).toContainText('Exportar Relatório PDF');
+  });
+
+  test('Associar opcionalmente um pedido a uma funcionalidade do backlog', async ({ page }) => {
+    const mocks = await setupC4Mocks(page);
+    await loginAndOpenRequests(page);
+    await page.click('#nav-submit-request');
+
+    const features = page.locator('#request-backlog-features input[name="requestFeatureId"]');
+    await expect(features).toHaveCount(2);
+    await features.nth(0).check();
+    await features.nth(1).check();
+    await expect(features.nth(0)).not.toBeChecked();
+    await expect(features.nth(1)).toBeChecked();
+
+    await page.fill('#req-title', 'Nova autenticação SSO');
+    await page.fill('#req-desc', 'Adicionar autenticação empresarial.');
+    await page.click('#page-submit-request button[type="submit"]');
+
+    await expect(page.locator('#page-requests-list')).toBeVisible();
+    expect(mocks.getSubmittedPayload()).toMatchObject({ featureId: 'feature-2' });
   });
 
   test('Qualquer utilizador pode adicionar uma etiqueta; só o Gestor pode eliminá-la', async ({ page }) => {
