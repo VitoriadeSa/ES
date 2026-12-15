@@ -24,6 +24,7 @@ test('Roadmap: criar, editar e eliminar release com funcionalidades', async ({ p
   let releases = [];
   let dadosCriados;
   let dadosAtualizados;
+  let pedidosDeMetricas = 0;
 
   await page.addInitScript((user) => {
     localStorage.setItem('nexuseng_token', 'token-de-teste');
@@ -53,6 +54,7 @@ test('Roadmap: criar, editar e eliminar release com funcionalidades', async ({ p
       return json({ items: features, options: { requests: [], teams: [], sprints: [], releases: [] } });
     }
     if (pathname === '/api/metrics') {
+      pedidosDeMetricas += 1;
       return json({
         requests: { submitted: 0, approved: 0, rejected: 0 },
         leadTime: { averageDays: null, completedItems: 0 },
@@ -110,6 +112,7 @@ test('Roadmap: criar, editar e eliminar release com funcionalidades', async ({ p
   await expect(page.locator('#page-roadmap')).toBeVisible();
   await expect(page.locator('#release-list')).toContainText('Ainda não existem releases');
 
+  let metricasAntesDaAlteracao = pedidosDeMetricas;
   await page.getByRole('button', { name: 'Nova Release' }).click();
   await expect(page.locator('#release-form-container')).toBeVisible();
   await page.fill('#release-name', 'Release C8');
@@ -119,6 +122,7 @@ test('Roadmap: criar, editar e eliminar release com funcionalidades', async ({ p
   await page.fill('#release-end', targetDate);
   await page.getByRole('button', { name: 'Guardar Release' }).click();
 
+  await expect.poll(() => pedidosDeMetricas).toBeGreaterThan(metricasAntesDaAlteracao);
   await expect(page.locator('#release-list')).toContainText('Release C8');
   await expect(page.locator('#release-list')).toContainText('Exportar relatórios');
   await expect(page.locator('#roadmap-timeline')).toContainText('Release C8');
@@ -137,15 +141,19 @@ test('Roadmap: criar, editar e eliminar release com funcionalidades', async ({ p
   await expect(page.locator('#release-form-container')).toBeVisible();
   await expect(page.locator('#release-feature-options input[name="releaseFeatureIds"]')).toBeChecked();
   await page.selectOption('#release-status', 'LANCADA');
+  metricasAntesDaAlteracao = pedidosDeMetricas;
   await page.getByRole('button', { name: 'Guardar Release' }).click();
 
+  await expect.poll(() => pedidosDeMetricas).toBeGreaterThan(metricasAntesDaAlteracao);
   await expect(page.locator('#release-list')).toContainText('Lançada');
   expect(dadosAtualizados.state).toBe('LANCADA');
 
   await page.getByRole('button', { name: 'Eliminar Release C8' }).click();
   await expect(page.locator('#modal-confirm-btn')).toBeVisible();
+  metricasAntesDaAlteracao = pedidosDeMetricas;
   await page.locator('#modal-confirm-btn').click();
 
+  await expect.poll(() => pedidosDeMetricas).toBeGreaterThan(metricasAntesDaAlteracao);
   await expect(page.locator('#release-list')).toContainText('Ainda não existem releases');
   await expect(page.locator('#roadmap-timeline')).toContainText('Não existem releases');
 });
