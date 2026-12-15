@@ -1,11 +1,11 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const {
-  Pedido, Etiqueta, Voto, Comentario, Utilizador, ProductBacklog, Funcionalidade, MembroEquipa, Notificacao,
+  Pedido, Etiqueta, Voto, Comentario, Utilizador, ProductBacklog, Funcionalidade, MembroEquipa, Notificacao, Workspace,
   Software, Equipa,
 } = require('../models');
 const { GESTOR, autenticar, exigirPerfil } = require('../auth');
-const { softwareAtual, registarAlteracao } = require('../servicos');
+const { registarAlteracao } = require('../servicos');
 const { gerarJsonOllama, tratarErroOllama } = require('../ollama');
 const {
   refFromId,
@@ -29,6 +29,40 @@ const {
 
 const router = express.Router();
 
+async function softwareDoWorkspace(req, res) {
+  const workspaceId = req.query.workspaceId || req.body?.workspaceId;
+  if (!workspaceId) {
+    res.status(400).json({ error: 'Workspace inválido.' });
+    return null;
+  }
+  if (typeof workspaceId !== 'string' || !mongoose.isValidObjectId(workspaceId)) {
+    res.status(400).json({ error: 'Workspace inválido.' });
+    return null;
+  }
+  const workspace = await Workspace.findById(workspaceId);
+  if (!workspace) {
+    res.status(404).json({ error: 'Workspace não encontrado.' });
+    return null;
+  }
+  if (req.utilizador.perfil !== GESTOR && String(workspace.criadoPor || '') !== req.utilizador.id) {
+    const equipas = await Equipa.find({ workspaceId: workspace._id }).select('_id');
+    const membro = await MembroEquipa.exists({
+      utilizadorId: req.utilizador.id,
+      equipaId: { $in: equipas.map((equipa) => equipa._id) },
+    });
+    if (!membro) {
+      res.status(403).json({ error: 'Sem acesso a este workspace.' });
+      return null;
+    }
+  }
+  const software = await Software.findOne({ workspaceId: workspace._id, estado: 'ATIVO' });
+  if (!software) {
+    res.status(404).json({ error: 'Software ativo não encontrado neste workspace.' });
+    return null;
+  }
+  return software;
+}
+
 // Junta a cada pedido as etiquetas, os votos, os comentários e as permissões
 // de quem pede (formato do front-end)
 async function montarDTOs(pedidos, req) {
@@ -44,7 +78,7 @@ async function montarDTOs(pedidos, req) {
     ]),
     Comentario.find({ pedidoId: { $in: ids } }).sort({ dataHora: 1 }),
     Voto.find({ pedidoId: { $in: ids }, utilizadorId: req.utilizador.id }),
-    pertenceAEquipa(req.utilizador.id),
+    pertenceAEquipa(req.utilizador.id, req.query.workspaceId),
   ]);
   const votoDe = new Map(meusVotos.map((v) => [String(v.pedidoId), v.tipo]));
   const utilizadorIds = [
@@ -93,9 +127,16 @@ function motivoDoVoto(motivo) {
   return { podeVotar: !motivo, motivoVoto: motivo ? motivo.error : '' };
 }
 
-// O utilizador pertence a alguma equipa? (C5-US-02) Conta qualquer equipa, de qualquer workspace.
-async function pertenceAEquipa(utilizadorId) {
-  return !!(await MembroEquipa.exists({ utilizadorId }));
+// O utilizador pertence a uma equipa do workspace selecionado.
+async function pertenceAEquipa(utilizadorId, workspaceId) {
+  if (!workspaceId || !mongoose.isValidObjectId(workspaceId)) {
+    return !!(await MembroEquipa.exists({ utilizadorId }));
+  }
+  const equipas = await Equipa.find({ workspaceId }).select('_id');
+  return !!(await MembroEquipa.exists({
+    utilizadorId,
+    equipaId: { $in: equipas.map((equipa) => equipa._id) },
+  }));
 }
 
 async function etiquetaPorNome(softwareId, nome) {
@@ -202,7 +243,8 @@ async function criarFuncionalidadeDoPedido(software, pedido) {
 // (C4-US-03) Todos os filtros são opcionais e combinam-se (E).
 router.get('/', autenticar, async (req, res, next) => {
   try {
-    const software = await softwareAtual();
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     let estado;
     if (req.query.status) {
       estado = ESTADO_API_PARA_DB[String(req.query.status)];
@@ -236,7 +278,8 @@ router.get('/', autenticar, async (req, res, next) => {
 // GET /api/pedidos/etiquetas  → etiquetas existentes e quantos pedidos usam cada uma
 router.get('/etiquetas', autenticar, async (req, res, next) => {
   try {
-    const software = await softwareAtual();
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     const [etiquetas, usos] = await Promise.all([
       Etiqueta.find({ softwareId: software._id }).sort({ nome: 1 }),
       Pedido.aggregate([
@@ -260,7 +303,8 @@ router.post('/etiquetas', autenticar, async (req, res, next) => {
     }
     const nomes = normalizarEtiquetas([req.body.name]);
     if (!nomes || nomes.length !== 1) return res.status(400).json({ error: 'Indique uma etiqueta válida (até 30 caracteres).' });
-    const software = await softwareAtual();
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     const regex = new RegExp(`^${escaparRegex(nomes[0])}$`, 'i');
     let etiqueta = await Etiqueta.findOne({ softwareId: software._id, nome: regex });
     if (etiqueta) return res.json({ id: String(etiqueta._id), nome: etiqueta.nome, total: 0 });
@@ -275,7 +319,8 @@ router.post('/etiquetas', autenticar, async (req, res, next) => {
 // DELETE /api/pedidos/etiquetas/:id — só o Gestor de Produto pode remover etiquetas globais
 router.delete('/etiquetas/:id', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
-    const software = await softwareAtual();
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     const etiqueta = await Etiqueta.findOne({ _id: req.params.id, softwareId: software._id });
     if (!etiqueta) return res.status(404).json({ error: 'Etiqueta não encontrada.' });
 
@@ -307,7 +352,8 @@ router.post('/semelhantes', autenticar, async (req, res, next) => {
     if (!title) return res.status(400).json({ error: 'O título é obrigatório.' });
     if (tags === null) return res.status(400).json({ error: MSG_ETIQUETAS });
 
-    const software = await softwareAtual();
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     const existentes = await Pedido.find({ softwareId: software._id })
       .sort({ dataCriacao: -1 })
       .limit(MAX_PEDIDOS_IA);
@@ -336,8 +382,13 @@ router.post('/semelhantes', autenticar, async (req, res, next) => {
 // GET /api/pedidos/:id  (consulta de um pedido, com as respetivas versões)
 router.get('/:id', autenticar, async (req, res, next) => {
   try {
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
+    if (String(pedido.softwareId) !== String(software._id)) {
+      return res.status(404).json({ error: 'Pedido não encontrado neste workspace.' });
+    }
     res.json((await montarDTOs([pedido], req))[0]);
   } catch (err) {
     next(err);
@@ -353,7 +404,8 @@ router.post('/', autenticar, async (req, res, next) => {
     if (!titulo) return res.status(400).json({ error: 'O título é obrigatório.' });
     if (tags === null) return res.status(400).json({ error: MSG_ETIQUETAS });
 
-    const software = await softwareAtual();
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     const featureId = req.body.featureId;
     if (featureId !== undefined && featureId !== null && featureId !== ''
       && (typeof featureId !== 'string' || !mongoose.isValidObjectId(featureId))) {
@@ -395,12 +447,16 @@ router.post('/', autenticar, async (req, res, next) => {
 // PUT /api/pedidos/:id  { title?, description?, tags? }  (cria uma nova versão do pedido)
 router.put('/:id', autenticar, async (req, res, next) => {
   try {
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
+    if (String(pedido.softwareId) !== String(software._id)) {
+      return res.status(404).json({ error: 'Pedido não encontrado neste workspace.' });
+    }
     if (!perms(req, pedido).podeEditar) {
       return res.status(403).json({ error: 'Só pode editar os seus pedidos pendentes.' });
     }
-    const software = await softwareAtual();
     if (req.body.title !== undefined) {
       const titulo = String(req.body.title).trim();
       if (!titulo) return res.status(400).json({ error: 'O título é obrigatório.' });
@@ -431,15 +487,19 @@ router.put('/:id', autenticar, async (req, res, next) => {
 // O autor (em qualquer estado) e o Gestor de Produto podem fazê-lo; não cria nova versão.
 router.put('/:id/etiquetas', autenticar, async (req, res, next) => {
   try {
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
+    if (String(pedido.softwareId) !== String(software._id)) {
+      return res.status(404).json({ error: 'Pedido não encontrado neste workspace.' });
+    }
     if (!perms(req, pedido).podeEtiquetar) {
       return res.status(403).json({ error: 'Só pode etiquetar os seus pedidos.' });
     }
     if (!Array.isArray(req.body.tags)) return res.status(400).json({ error: 'Indique a lista de etiquetas.' });
     const tags = normalizarEtiquetas(req.body.tags);
     if (tags === null) return res.status(400).json({ error: MSG_ETIQUETAS });
-    const software = await softwareAtual();
     pedido.etiquetaIds = await idsDasEtiquetas(software._id, tags);
     await pedido.save();
     await registarAlteracao(software.workspaceId, req.utilizador.id, 'Pedido', 'etiquetar', `Etiquetas do pedido "${pedido.titulo}": ${tags.join(', ') || '(nenhuma)'}`);
@@ -454,6 +514,8 @@ router.put('/:id/etiquetas', autenticar, async (req, res, next) => {
 // Product Backlog. Opcionalmente atualiza as etiquetas na mesma operação («extends»).
 router.patch('/:id/estado', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     const estado = ESTADO_API_PARA_DB[req.body.status];
     if (!estado || estado === 'PENDENTE') {
       return res.status(400).json({ error: 'Estado inválido: indique APPROVED ou REJECTED.' });
@@ -465,10 +527,12 @@ router.patch('/:id/estado', autenticar, exigirPerfil(GESTOR), async (req, res, n
     }
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
+    if (String(pedido.softwareId) !== String(software._id)) {
+      return res.status(404).json({ error: 'Pedido não encontrado neste workspace.' });
+    }
     if (pedido.estado !== 'PENDENTE') {
       return res.status(409).json({ error: 'Só é possível aprovar ou rejeitar pedidos pendentes.' });
     }
-    const software = await softwareAtual();
     if (tags !== undefined) pedido.etiquetaIds = await idsDasEtiquetas(software._id, tags);
     pedido.estado = estado;
     await pedido.save();
@@ -489,8 +553,13 @@ router.patch('/:id/estado', autenticar, exigirPerfil(GESTOR), async (req, res, n
 // DELETE /api/pedidos/:id
 router.delete('/:id', autenticar, async (req, res, next) => {
   try {
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
+    if (String(pedido.softwareId) !== String(software._id)) {
+      return res.status(404).json({ error: 'Pedido não encontrado neste workspace.' });
+    }
     if (!perms(req, pedido).podeEliminar) {
       return res.status(403).json({ error: 'Só pode eliminar os seus pedidos pendentes.' });
     }
@@ -500,7 +569,6 @@ router.delete('/:id', autenticar, async (req, res, next) => {
       Funcionalidade.updateMany({ pedidoId: pedido._id }, { $unset: { pedidoId: 1 } }),
       pedido.deleteOne(),
     ]);
-    const software = await softwareAtual();
     await registarAlteracao(software.workspaceId, req.utilizador.id, 'Pedido', 'eliminar', `Pedido "${pedido.titulo}" eliminado`);
     res.status(204).end();
   } catch (err) {
@@ -513,7 +581,7 @@ async function podeVotarOuResponde(req, res, pedido, { exigirEquipa }) {
   const motivo = motivoSemVoto({
     eAutor: String(pedido.autorId) === req.utilizador.id,
     estado: pedido.estado,
-    eMembro: exigirEquipa ? await pertenceAEquipa(req.utilizador.id) : true,
+    eMembro: exigirEquipa ? await pertenceAEquipa(req.utilizador.id, req.query.workspaceId || req.body?.workspaceId) : true,
     eGestor: req.utilizador.perfil === GESTOR,
     exigirEquipa,
   });
@@ -526,10 +594,15 @@ async function podeVotarOuResponde(req, res, pedido, { exigirEquipa }) {
 // Repetir o mesmo voto retira-o; o outro tipo substitui-o.
 router.post('/:id/votos', autenticar, async (req, res, next) => {
   try {
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     const tipo = TIPO_VOTO_API_PARA_DB[req.body.type];
     if (!tipo) return res.status(400).json({ error: 'Tipo de voto inválido.' });
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
+    if (String(pedido.softwareId) !== String(software._id)) {
+      return res.status(404).json({ error: 'Pedido não encontrado neste workspace.' });
+    }
     if (!(await podeVotarOuResponde(req, res, pedido, { exigirEquipa: true }))) return;
 
     const existente = await Voto.findOne({ pedidoId: pedido._id, utilizadorId: req.utilizador.id });
@@ -551,8 +624,13 @@ router.post('/:id/votos', autenticar, async (req, res, next) => {
 // DELETE /api/pedidos/:id/votos  → retira o voto do utilizador (se não tiver voto, não faz nada)
 router.delete('/:id/votos', autenticar, async (req, res, next) => {
   try {
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
+    if (String(pedido.softwareId) !== String(software._id)) {
+      return res.status(404).json({ error: 'Pedido não encontrado neste workspace.' });
+    }
     if (!(await podeVotarOuResponde(req, res, pedido, { exigirEquipa: false }))) return;
     await Voto.deleteOne({ pedidoId: pedido._id, utilizadorId: req.utilizador.id });
     res.json((await montarDTOs([pedido], req))[0]);
@@ -566,7 +644,8 @@ router.delete('/:id/votos', autenticar, async (req, res, next) => {
 // votos, nos comentários e nas restantes informações, e guarda-a em cada pedido (sugestoesIA).
 router.post('/sugestoes', autenticar, exigirPerfil(GESTOR), async (req, res, next) => {
   try {
-    const software = await softwareAtual();
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     const pedidos = await Pedido.find({ softwareId: software._id, estado: 'PENDENTE' })
       .sort({ dataCriacao: -1 })
       .limit(MAX_PEDIDOS_IA);
@@ -622,6 +701,8 @@ router.post('/sugestoes', autenticar, exigirPerfil(GESTOR), async (req, res, nex
 // POST /api/pedidos/:id/comentarios  { text }
 router.post('/:id/comentarios', autenticar, async (req, res, next) => {
   try {
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     const texto = String(req.body.text || '').trim();
     if (!texto) return res.status(400).json({ error: 'O comentário não pode estar vazio.' });
     if (req.body.mentions !== undefined &&
@@ -630,6 +711,9 @@ router.post('/:id/comentarios', autenticar, async (req, res, next) => {
     }
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
+    if (String(pedido.softwareId) !== String(software._id)) {
+      return res.status(404).json({ error: 'Pedido não encontrado neste workspace.' });
+    }
     const parentId = String(req.body.parentId || '').trim();
     let comentarioPai = null;
     if (parentId) {
@@ -679,6 +763,8 @@ router.post('/:id/comentarios', autenticar, async (req, res, next) => {
 // PUT /api/pedidos/:id/comentarios/:comentarioId  { text }
 router.put('/:id/comentarios/:comentarioId', autenticar, async (req, res, next) => {
   try {
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     const texto = String(req.body.text || '').trim();
     if (!texto) return res.status(400).json({ error: 'O comentário não pode estar vazio.' });
     if (req.body.mentions !== undefined &&
@@ -687,6 +773,9 @@ router.put('/:id/comentarios/:comentarioId', autenticar, async (req, res, next) 
     }
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
+    if (String(pedido.softwareId) !== String(software._id)) {
+      return res.status(404).json({ error: 'Pedido não encontrado neste workspace.' });
+    }
     const comentario = await Comentario.findOne({
       _id: req.params.comentarioId,
       pedidoId: pedido._id,
@@ -729,8 +818,13 @@ router.put('/:id/comentarios/:comentarioId', autenticar, async (req, res, next) 
 // DELETE /api/pedidos/:id/comentarios/:comentarioId
 router.delete('/:id/comentarios/:comentarioId', autenticar, async (req, res, next) => {
   try {
+    const software = await softwareDoWorkspace(req, res);
+    if (!software) return;
     const pedido = await pedidoOu404(req, res);
     if (!pedido) return;
+    if (String(pedido.softwareId) !== String(software._id)) {
+      return res.status(404).json({ error: 'Pedido não encontrado neste workspace.' });
+    }
     const comentario = await Comentario.findOne({
       _id: req.params.comentarioId,
       pedidoId: pedido._id,
