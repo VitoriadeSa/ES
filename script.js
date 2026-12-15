@@ -11,7 +11,9 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             currentView: 'dashboard',
             currentWorkspace: 'workspace-1',
             requests: [],   // vêm da API (MongoDB), já filtrados pelo servidor
+            requestsRequestId: 0,
             tags: [],       // etiquetas existentes
+            tagsRequestId: 0,
             filters: { q: '', status: '', tag: '', mine: false },
             workspaces: [],
             teams: [],
@@ -85,6 +87,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         function requestsQuery() {
             const f = state.filters;
             const params = new URLSearchParams();
+            if (state.currentWorkspace) params.set('workspaceId', state.currentWorkspace);
             if (f.q.trim()) params.set('q', f.q.trim());
             if (f.status) params.set('status', f.status);
             if (f.tag) params.set('tag', f.tag);
@@ -94,19 +97,24 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         }
 
         async function loadRequests() {
+            const requestId = ++state.requestsRequestId;
+            const workspaceId = state.currentWorkspace;
             try {
                 state.requests = await api(`/pedidos${requestsQuery()}`);
             } catch (err) {
+                if (requestId !== state.requestsRequestId || workspaceId !== state.currentWorkspace) return;
                 showToast(err.message);
                 state.requests = [];
             }
+            if (requestId !== state.requestsRequestId || workspaceId !== state.currentWorkspace) return;
             renderRequestsTables();
             renderVotingCards();
+            if (state.currentView === 'roadmap') await loadMetrics();
         }
 
         async function loadNotifications() {
             try {
-                const notifications = await api('/notificacoes');
+                const notifications = await api(`/notificacoes?workspaceId=${encodeURIComponent(state.currentWorkspace)}`);
                 if (!Array.isArray(notifications)) throw new Error('O servidor devolveu notificações inválidas.');
                 state.notifications = notifications;
                 state.notificationsError = '';
@@ -315,6 +323,11 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 state.sprintTraceability = [];
                 state.userStories = [];
                 state.storyFeatureOptions = [];
+                state.requests = [];
+                state.tags = [];
+                state.notifications = [];
+                state.metrics = null;
+                state.metricsError = '';
                 renderBacklog();
                 renderBacklogHistory();
                 renderSprintControls();
@@ -545,7 +558,10 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                     body
                 });
                 hideReleaseForm();
-                if (await loadReleases()) showToast(editing ? 'Release atualizada.' : 'Release criada.');
+                if (await loadReleases()) {
+                    await loadMetrics();
+                    showToast(editing ? 'Release atualizada.' : 'Release criada.');
+                }
             } catch (err) {
                 showToast(err.message);
             }
@@ -557,7 +573,10 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             openModal('Eliminar Release', `Deseja eliminar "${release.name}"? As funcionalidades associadas não serão eliminadas.`, async () => {
                 try {
                     await api(`/releases/${encodeURIComponent(releaseId)}?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, { method: 'DELETE' });
-                    if (await loadReleases()) showToast('Release eliminada.');
+                    if (await loadReleases()) {
+                        await loadMetrics();
+                        showToast('Release eliminada.');
+                    }
                 } catch (err) {
                     showToast(err.message);
                 }
@@ -1705,11 +1724,15 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         }
 
         async function loadTags() {
+            const requestId = ++state.tagsRequestId;
+            const workspaceId = state.currentWorkspace;
             try {
-                state.tags = await api('/pedidos/etiquetas');
+                state.tags = await api(`/pedidos/etiquetas?workspaceId=${encodeURIComponent(workspaceId)}`);
             } catch {
+                if (requestId !== state.tagsRequestId || workspaceId !== state.currentWorkspace) return;
                 state.tags = [];
             }
+            if (requestId !== state.tagsRequestId || workspaceId !== state.currentWorkspace) return;
             const options = state.tags.map(t => `<option value="${esc(t.nome)}">${esc(t.nome)}</option>`).join('');
             [['filter-tag', 'Todas as etiquetas'], ['voting-filter-tag', 'Todas as Etiquetas']].forEach(([id, vazio]) => {
                 const select = document.getElementById(id);
@@ -1769,7 +1792,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 return;
             }
             try {
-                const etiqueta = await api('/pedidos/etiquetas', {
+                const etiqueta = await api(`/pedidos/etiquetas?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, {
                     method: 'POST',
                     body: { name: nomes[0] }
                 });
@@ -1790,7 +1813,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 `A etiqueta "${etiqueta.nome}" será removida de todos os pedidos. Pretende continuar?`,
                 async () => {
                     try {
-                        await api(`/pedidos/etiquetas/${encodeURIComponent(id)}`, { method: 'DELETE' });
+                        await api(`/pedidos/etiquetas/${encodeURIComponent(id)}?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, { method: 'DELETE' });
                         const input = document.getElementById('req-tag');
                         input.value = splitTags(input.value)
                             .filter(tag => tag.toLocaleLowerCase() !== etiqueta.nome.toLocaleLowerCase())
@@ -1858,7 +1881,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             }
         }
 
-        function enterApp(user, token) {
+        async function enterApp(user, token) {
             state.currentUser = user;
             state.token = token;
             localStorage.setItem(TOKEN_KEY, token);
@@ -1870,10 +1893,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
 
             document.getElementById('auth-flow').classList.add('hidden');
             document.getElementById('app-flow').classList.remove('hidden');
-            loadRequests();
-            loadTags();
-            loadWorkspaces();
-            loadNotifications();
+            await loadWorkspaces();
         }
 
         function renderRoleVisibility() {
@@ -2046,6 +2066,13 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             state.sprintTraceability = [];
             state.userStories = [];
             state.storyFeatureOptions = [];
+            state.requests = [];
+            state.tags = [];
+            state.notifications = [];
+            state.metrics = null;
+            state.metricsError = '';
+            state.requestsRequestId += 1;
+            state.tagsRequestId += 1;
             renderBacklog();
             renderBacklogHistory();
             renderSprintControls();
@@ -2058,7 +2085,12 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             });
             loadTeams();
             loadBacklog();
-            if (state.currentView === 'dashboard') loadDashboardActivity(wsValue);
+            loadRequests();
+            loadTags();
+            if (state.currentView === 'dashboard') {
+                loadDashboardActivity(wsValue);
+                loadNotifications();
+            }
             if (state.currentView === 'roadmap') loadReleases();
             if (state.currentView === 'roadmap') loadMetrics();
             if (state.currentView === 'sprints') loadSprints();
@@ -2097,9 +2129,23 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             if (state.currentWorkspace && state.workspaces.length) {
                 loadTeams();
                 await loadBacklog();
+                await loadRequests();
+                await loadTags();
+                if (state.currentView === 'dashboard') {
+                    await loadNotifications();
+                }
+                if (state.currentView === 'roadmap') {
+                    await loadReleases();
+                    await loadMetrics();
+                }
                 if (state.currentView === 'sprints' && previousWorkspace !== state.currentWorkspace) await loadSprints();
             } else {
                 state.teams = [];
+                state.requests = [];
+                state.tags = [];
+                state.notifications = [];
+                state.metrics = null;
+                state.metricsError = '';
                 state.backlog = [];
                 state.backlogOptions = { requests: [], teams: [], sprints: [], releases: [] };
                 state.backlogHistory = [];
@@ -2475,7 +2521,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 button.textContent = 'A pedir à IA…';
             }
             try {
-                const r = await api('/pedidos/sugestoes', { method: 'POST' });
+                const r = await api(`/pedidos/sugestoes?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, { method: 'POST', body: { workspaceId: state.currentWorkspace } });
                 showToast(`Sugestões geradas para ${r.suggested} de ${r.evaluated} pedidos.`);
                 await loadRequests();
             } catch (err) {
@@ -2528,7 +2574,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             const req = state.requests[index];
             if (!req) return;
             try {
-                await api(`/pedidos/${req.id}/estado`, { method: 'PATCH', body: { status: newStatus } });
+                await api(`/pedidos/${req.id}/estado?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, { method: 'PATCH', body: { status: newStatus, workspaceId: state.currentWorkspace } });
                 showToast(`Pedido ${req.ref} ${newStatus === 'APPROVED' ? 'aprovado' : 'rejeitado'}.`);
                 await loadRequests();
             } catch (err) {
@@ -2541,7 +2587,7 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             if (!req) return;
             openModal('Confirmar Remoção', `Deseja realmente eliminar o pedido ${req.ref}?`, async () => {
                 try {
-                    await api(`/pedidos/${req.id}`, { method: 'DELETE' });
+                    await api(`/pedidos/${req.id}?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, { method: 'DELETE', body: { workspaceId: state.currentWorkspace } });
                     showToast('Pedido removido.');
                     await Promise.all([loadRequests(), loadTags()]);
                 } catch (err) {
@@ -2600,7 +2646,10 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
 
         async function createRequest(payload) {
             try {
-                await api('/pedidos', { method: 'POST', body: payload });
+                await api(`/pedidos?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, {
+                    method: 'POST',
+                    body: { ...payload, workspaceId: state.currentWorkspace }
+                });
                 clearSimilarRequestsWarning();
                 showToast('Pedido submetido com sucesso!');
                 document.getElementById('req-title').value = '';
@@ -2630,9 +2679,9 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
 
         async function checkRequestSimilarity(payload) {
             try {
-                const { semelhantes } = await api('/pedidos/semelhantes', {
+                const { semelhantes } = await api(`/pedidos/semelhantes?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, {
                     method: 'POST',
-                    body: payload
+                    body: { ...payload, workspaceId: state.currentWorkspace }
                 });
                 if (semelhantes.length) {
                     state.pendingRequestSubmission = payload;
@@ -2699,12 +2748,13 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             e.preventDefault();
             const id = document.getElementById('edit-req-id').value;
             try {
-                await api(`/pedidos/${encodeURIComponent(id)}`, {
+                await api(`/pedidos/${encodeURIComponent(id)}?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, {
                     method: 'PUT',
                     body: {
                         title: document.getElementById('edit-req-title').value,
                         description: document.getElementById('edit-req-desc').value,
-                        tags: splitTags(document.getElementById('edit-req-tags').value)
+                        tags: splitTags(document.getElementById('edit-req-tags').value),
+                        workspaceId: state.currentWorkspace
                     }
                 });
                 closeEditRequest();
@@ -2722,9 +2772,9 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             const resposta = window.prompt('Etiquetas do pedido (separadas por vírgulas; vazio remove todas)', atual);
             if (resposta === null) return;
             try {
-                await api(`/pedidos/${encodeURIComponent(req.id)}/etiquetas`, {
+                await api(`/pedidos/${encodeURIComponent(req.id)}/etiquetas?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, {
                     method: 'PUT',
-                    body: { tags: splitTags(resposta) }
+                    body: { tags: splitTags(resposta), workspaceId: state.currentWorkspace }
                 });
                 showToast('Etiquetas atualizadas.');
                 await Promise.all([loadRequests(), loadTags()]);
@@ -2966,9 +3016,9 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             if (!req) return;
             if (req.myVote === type) return removeVote(reqIdx);
             try {
-                state.requests[reqIdx] = await api(`/pedidos/${req.id}/votos`, {
+                state.requests[reqIdx] = await api(`/pedidos/${req.id}/votos?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, {
                     method: 'POST',
-                    body: { type }
+                    body: { type, workspaceId: state.currentWorkspace }
                 });
                 refreshAfterVote();
                 showToast('Voto registado com sucesso!');
@@ -2981,7 +3031,10 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             const req = state.requests[reqIdx];
             if (!req) return;
             try {
-                state.requests[reqIdx] = await api(`/pedidos/${req.id}/votos`, { method: 'DELETE' });
+                state.requests[reqIdx] = await api(`/pedidos/${req.id}/votos?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, {
+                    method: 'DELETE',
+                    body: { workspaceId: state.currentWorkspace }
+                });
                 refreshAfterVote();
                 showToast('Voto retirado.');
             } catch (err) {
@@ -2996,12 +3049,13 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             try {
                 const req = state.requests[reqIdx];
                 const replyTarget = state.commentReplyTargets[reqIdx];
-                state.requests[reqIdx] = await api(`/pedidos/${req.id}/comentarios`, {
+                state.requests[reqIdx] = await api(`/pedidos/${req.id}/comentarios?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, {
                     method: 'POST',
                     body: {
                         text: input.value,
                         parentId: replyTarget?.commentId || null,
-                        mentions: commentMentionIds(input.id)
+                        mentions: commentMentionIds(input.id),
+                        workspaceId: state.currentWorkspace
                     }
                 });
                 delete state.commentReplyTargets[reqIdx];
@@ -3059,9 +3113,9 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             const input = document.getElementById(`comment-edit-input-${reqIdx}-${commentIdx}`);
             if (!req || !comment || !input || !input.value.trim()) return;
             try {
-                state.requests[reqIdx] = await api(`/pedidos/${encodeURIComponent(req.id)}/comentarios/${encodeURIComponent(comment.id)}`, {
+                state.requests[reqIdx] = await api(`/pedidos/${encodeURIComponent(req.id)}/comentarios/${encodeURIComponent(comment.id)}?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, {
                     method: 'PUT',
-                    body: { text: input.value, mentions: commentMentionIds(input.id) }
+                    body: { text: input.value, mentions: commentMentionIds(input.id), workspaceId: state.currentWorkspace }
                 });
                 delete state.commentMentionSelections[input.id];
                 state.commentEditing = null;
@@ -3078,8 +3132,9 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
             if (!req || !comment?.canDelete) return;
             openModal('Eliminar comentário', 'Deseja realmente eliminar este comentário?', async () => {
                 try {
-                    state.requests[reqIdx] = await api(`/pedidos/${encodeURIComponent(req.id)}/comentarios/${encodeURIComponent(comment.id)}`, {
-                        method: 'DELETE'
+                    state.requests[reqIdx] = await api(`/pedidos/${encodeURIComponent(req.id)}/comentarios/${encodeURIComponent(comment.id)}?workspaceId=${encodeURIComponent(state.currentWorkspace)}`, {
+                        method: 'DELETE',
+                        body: { workspaceId: state.currentWorkspace }
                     });
                     renderVotingCards();
                     showToast('Comentário eliminado.');
