@@ -1,5 +1,6 @@
 const express = require('express');
-const { Notificacao } = require('../models');
+const mongoose = require('mongoose');
+const { Notificacao, Pedido, Software, Workspace } = require('../models');
 const { autenticar } = require('../auth');
 
 const router = express.Router();
@@ -8,7 +9,26 @@ router.get('/', autenticar, async (req, res, next) => {
   try {
     const filtro = { destinatarioId: req.utilizador.id };
     if (req.query.somenteNaoLidas === 'true') filtro.lida = false;
-    const notificacoes = await Notificacao.find(filtro).sort({ dataHora: -1 });
+    let notificacoes = await Notificacao.find(filtro).sort({ dataHora: -1 });
+    if (req.query.workspaceId && mongoose.isValidObjectId(req.query.workspaceId)) {
+      const workspace = await Workspace.findById(req.query.workspaceId).select('_id');
+      if (workspace) {
+        const software = await Software.findOne({ workspaceId: workspace._id, estado: 'ATIVO' }).select('_id');
+        if (software) {
+          const pedidosIds = [...new Set(notificacoes
+            .map((notificacao) => notificacao.pedidoId)
+            .filter(Boolean)
+            .map(String))];
+          const pedidos = pedidosIds.length
+            ? await Pedido.find({ _id: { $in: pedidosIds }, softwareId: software._id }).select('_id')
+            : [];
+          const pedidosDoWorkspace = new Set(pedidos.map((pedido) => String(pedido._id)));
+          notificacoes = notificacoes.filter((notificacao) =>
+            !notificacao.pedidoId || pedidosDoWorkspace.has(String(notificacao.pedidoId))
+          );
+        }
+      }
+    }
     res.json(notificacoes.map((notificacao) => ({
       id: String(notificacao._id),
       type: notificacao.tipo,
