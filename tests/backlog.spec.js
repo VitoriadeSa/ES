@@ -56,7 +56,7 @@ test('Backlog: dependências por workspace, edição, reordenação e eliminaç�
     contentType: 'application/json',
     body: JSON.stringify({ user: gestor })
   }));
-  await page.route('**/api/pedidos', route => route.fulfill({
+  await page.route('**/api/pedidos**', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify([])
