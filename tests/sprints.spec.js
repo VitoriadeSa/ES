@@ -47,7 +47,7 @@ async function prepareSprintPage(page, role = user.role) {
     contentType: 'application/json',
     body: JSON.stringify({ user: currentUser })
   }));
-  await page.route('**/api/pedidos', route => route.fulfill({
+  await page.route('**/api/pedidos**', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify([])
