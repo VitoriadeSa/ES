@@ -89,7 +89,36 @@ router.get('/', autenticar, async (req, res, next) => {
 
 router.get('/membros', autenticar, async (req, res, next) => {
   try {
-    const utilizadores = await Utilizador.find({}, 'nome email perfilId')
+    let filtro = {};
+    if (req.utilizador.perfil !== GESTOR) {
+      const [associacoes, workspacesCriados] = await Promise.all([
+        MembroEquipa.find({ utilizadorId: req.utilizador.id }).select('equipaId'),
+        Workspace.find({ criadoPor: req.utilizador.id }).select('_id'),
+      ]);
+      const equipasIds = associacoes.map((membro) => membro.equipaId);
+      const equipasAssociadas = equipasIds.length
+        ? await Equipa.find({ _id: { $in: equipasIds } }).select('workspaceId')
+        : [];
+      const workspaceIds = [...new Set([
+        ...workspacesCriados.map((workspace) => String(workspace._id)),
+        ...equipasAssociadas.map((equipa) => String(equipa.workspaceId)),
+      ])];
+      const equipasWorkspace = workspaceIds.length
+        ? await Equipa.find({ workspaceId: { $in: workspaceIds } }).select('_id')
+        : [];
+      const membrosWorkspace = equipasWorkspace.length
+        ? await MembroEquipa.find({
+          equipaId: { $in: equipasWorkspace.map((equipa) => equipa._id) },
+        }).select('utilizadorId')
+        : [];
+      const utilizadorIds = [...new Set([
+        req.utilizador.id,
+        ...membrosWorkspace.map((membro) => String(membro.utilizadorId)),
+      ])];
+      filtro = { _id: { $in: utilizadorIds } };
+    }
+
+    const utilizadores = await Utilizador.find(filtro, 'nome email perfilId')
       .populate('perfilId', 'nome')
       .sort({ nome: 1 });
     res.json(utilizadores.map((u) => ({
