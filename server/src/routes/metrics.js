@@ -8,7 +8,6 @@ const {
   ProductBacklog,
   Funcionalidade,
   Pedido,
-  Alteracao,
   Release,
 } = require('../models');
 const { GESTOR, autenticar } = require('../auth');
@@ -74,32 +73,28 @@ router.get('/', autenticar, async (req, res, next) => {
       : new Date(fim.getTime() - PERIODOS_DIAS[periodo] * 86400000);
 
     const backlog = await ProductBacklog.findOne({ softwareId: context.software._id });
-    const [pedidosSubmetidos, alteracoesEstado, releases, funcionalidades] = await Promise.all([
+    const [pedidosSubmetidos, pedidosAprovados, pedidosRejeitados, releases, funcionalidades] = await Promise.all([
       Pedido.countDocuments({
         softwareId: context.software._id,
         dataCriacao: { $gte: inicio, $lte: fim },
       }),
-      Alteracao.find({
-        workspaceId: context.workspace._id,
-        entidade: 'Pedido',
-        dataHora: { $gte: inicio, $lte: fim },
-        acao: { $in: ['aprovar', 'alterar estado'] },
-      }).select('acao descricao'),
+      Pedido.countDocuments({
+        softwareId: context.software._id,
+        estado: 'APROVADO',
+        dataCriacao: { $gte: inicio, $lte: fim },
+      }),
+      Pedido.countDocuments({
+        softwareId: context.software._id,
+        estado: 'REJEITADO',
+        dataCriacao: { $gte: inicio, $lte: fim },
+      }),
       Release.find({
         softwareId: context.software._id,
-        dataPrevistaLancamento: { $gte: inicio, $lte: fim },
       }).sort({ dataPrevistaLancamento: 1, nome: 1 }).select('nome dataPrevistaLancamento'),
       backlog
         ? Funcionalidade.find({ backlogId: backlog._id }).populate('equipaId', 'nome')
         : [],
     ]);
-
-    const aprovados = alteracoesEstado.filter((alteracao) =>
-      alteracao.acao === 'aprovar' || /:\s*APROVADO\s*$/.test(alteracao.descricao || '')
-    ).length;
-    const rejeitados = alteracoesEstado.filter((alteracao) =>
-      /:\s*REJEITADO\s*$/.test(alteracao.descricao || '')
-    ).length;
 
     const concluidasNoPeriodo = funcionalidades.filter((item) =>
       isConcluida(item) && isDataNoPeriodo(item.dataConclusao, inicio, fim)
@@ -146,11 +141,13 @@ router.get('/', autenticar, async (req, res, next) => {
       if (isConcluida(item)) continue;
       const inicioItem = item.dataInicio || item.dataFim;
       const fimItem = item.dataFim || item.dataInicio;
-      if (!inicioItem || !fimItem) {
-        if (item.equipaId) tarefasSemDatas += 1;
+      const semDatas = !inicioItem && !fimItem;
+      if (semDatas && !item.equipaId) continue;
+      if (semDatas) {
+        tarefasSemDatas += 1;
+      } else if (fimItem < inicio || inicioItem > fim) {
         continue;
       }
-      if (fimItem < inicio || inicioItem > fim) continue;
       tarefasPlaneadas += 1;
       const equipaId = item.equipaId ? String(item.equipaId._id) : '';
       const nomeEquipa = item.equipaId?.nome || 'Sem equipa atribuída';
@@ -164,7 +161,7 @@ router.get('/', autenticar, async (req, res, next) => {
       period: periodo,
       from: inicio.toISOString(),
       to: fim.toISOString(),
-      requests: { submitted: pedidosSubmetidos, approved: aprovados, rejected: rejeitados },
+      requests: { submitted: pedidosSubmetidos, approved: pedidosAprovados, rejected: pedidosRejeitados },
       leadTime: { averageDays: mediaDias(diasLead), completedItems: diasLead.length },
       cycleTime: { averageDays: mediaDias(diasCycle), completedItems: diasCycle.length },
       workload: {
