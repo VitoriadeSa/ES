@@ -65,7 +65,7 @@ async function autenticarComMock(
     });
   });
 
-  await page.route('**/api/pedidos', async (route) => {
+  await page.route('**/api/pedidos**', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -208,7 +208,7 @@ test.describe('C2 - Workspaces e Equipas (NexusEng)', () => {
     await page.route('**/api/auth/me', async (route) => {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ user: gestorUser }) });
     });
-    await page.route('**/api/pedidos', async (route) => {
+    await page.route('**/api/pedidos**', async (route) => {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
     });
     await page.route('**/api/workspaces/membros', async (route) => {
