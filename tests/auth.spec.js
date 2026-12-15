@@ -1,186 +1,265 @@
-const express = require('express');
-const mongoose = require('mongoose');
-const {
-  Workspace,
-  Software,
-  Equipa,
-  MembroEquipa,
-  ProductBacklog,
-  Funcionalidade,
-  Pedido,
-  Release,
-} = require('../models');
-const { GESTOR, autenticar } = require('../auth');
+const { test, expect } = require('@playwright/test');
 
-const router = express.Router();
-const PERIODOS_DIAS = { '30d': 30, '90d': 90, '12m': 365 };
+const BASE_URL = process.env.APP_URL || 'http://localhost:3000';
+const WORKSPACE_ID = '000000000000000000000001';
 
-function isConcluida(item) {
-  return item.estado === 'FEITO' || item.estadoSprint === 'CONCLUIDO';
-}
+const mockUser = {
+  email: 'utilizador@nexuseng.pt',
+  nome: 'Utilizador Nexus',
+  role: 'Engenheiro'
+};
 
-function isDataNoPeriodo(data, inicio, fim) {
-  return data && data >= inicio && data <= fim;
-}
-
-function mediaDias(valores) {
-  if (!valores.length) return null;
-  return Math.round((valores.reduce((soma, valor) => soma + valor, 0) / valores.length) * 10) / 10;
-}
-
-async function contextoWorkspace(req, res) {
-  const workspaceId = req.query.workspaceId;
-  if (typeof workspaceId !== 'string' || !mongoose.isValidObjectId(workspaceId)) {
-    res.status(400).json({ error: 'Workspace inválido.' });
-    return null;
-  }
-  const workspace = await Workspace.findById(workspaceId);
-  if (!workspace) {
-    res.status(404).json({ error: 'Workspace não encontrado.' });
-    return null;
-  }
-  if (req.utilizador.perfil !== GESTOR && String(workspace.criadoPor || '') !== req.utilizador.id) {
-    const equipas = await Equipa.find({ workspaceId: workspace._id }).select('_id');
-    const membro = await MembroEquipa.exists({
-      utilizadorId: req.utilizador.id,
-      equipaId: { $in: equipas.map((equipa) => equipa._id) },
+async function mockPedidosVazio(page) {
+  await page.route('**/api/pedidos**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([])
     });
-    if (!membro) {
-      res.status(403).json({ error: 'Sem acesso a este workspace.' });
-      return null;
-    }
-  }
-  const software = await Software.findOne({ workspaceId: workspace._id, estado: 'ATIVO' });
-  if (!software) {
-    res.status(404).json({ error: 'Software ativo não encontrado neste workspace.' });
-    return null;
-  }
-  return { workspace, software };
+  });
 }
 
-router.get('/', autenticar, async (req, res, next) => {
-  try {
-    const context = await contextoWorkspace(req, res);
-    if (!context) return;
-
-    const periodo = String(req.query.period || '30d');
-    if (periodo !== 'all' && !PERIODOS_DIAS[periodo]) {
-      return res.status(400).json({ error: 'Período de métricas inválido.' });
-    }
-    const fim = new Date();
-    const inicio = periodo === 'all'
-      ? new Date(0)
-      : new Date(fim.getTime() - PERIODOS_DIAS[periodo] * 86400000);
-
-    const backlog = await ProductBacklog.findOne({ softwareId: context.software._id });
-    const [pedidosSubmetidos, pedidosAprovados, pedidosRejeitados, releases, funcionalidades] = await Promise.all([
-      Pedido.countDocuments({
-        softwareId: context.software._id,
-        dataCriacao: { $gte: inicio, $lte: fim },
-      }),
-      Pedido.countDocuments({
-        softwareId: context.software._id,
-        estado: 'APROVADO',
-        dataCriacao: { $gte: inicio, $lte: fim },
-      }),
-      Pedido.countDocuments({
-        softwareId: context.software._id,
-        estado: 'REJEITADO',
-        dataCriacao: { $gte: inicio, $lte: fim },
-      }),
-      Release.find({
-        softwareId: context.software._id,
-      }).sort({ dataPrevistaLancamento: 1, nome: 1 }).select('nome dataPrevistaLancamento'),
-      backlog
-        ? Funcionalidade.find({ backlogId: backlog._id }).populate('equipaId', 'nome')
-        : [],
-    ]);
-
-    const concluidasNoPeriodo = funcionalidades.filter((item) =>
-      isConcluida(item) && isDataNoPeriodo(item.dataConclusao, inicio, fim)
-    );
-    const diasLead = [];
-    const idsPedidos = [...new Set(concluidasNoPeriodo
-      .filter((item) => item.pedidoId && item.dataConclusao)
-      .map((item) => String(item.pedidoId)))];
-    const pedidosAssociados = idsPedidos.length
-      ? await Pedido.find({ _id: { $in: idsPedidos }, softwareId: context.software._id }).select('dataCriacao')
-      : [];
-    const pedidosPorId = new Map(pedidosAssociados.map((pedido) => [String(pedido._id), pedido]));
-    const diasCycle = [];
-    for (const item of concluidasNoPeriodo) {
-      if (item.dataInicioReal && item.dataConclusao && item.dataConclusao >= item.dataInicioReal) {
-        diasCycle.push((item.dataConclusao - item.dataInicioReal) / 86400000);
-      }
-      const pedido = item.pedidoId ? pedidosPorId.get(String(item.pedidoId)) : null;
-      if (pedido && pedido.dataCriacao && item.dataConclusao >= pedido.dataCriacao) {
-        diasLead.push((item.dataConclusao - pedido.dataCriacao) / 86400000);
-      }
-    }
-
-    const releasesPorId = new Map(releases.map((release) => [String(release._id), {
-      id: String(release._id),
-      name: release.nome,
-      features: 0,
-      completed: 0,
-    }]));
-    for (const item of funcionalidades) {
-      const release = releasesPorId.get(String(item.releaseId || ''));
-      if (!release) continue;
-      release.features += 1;
-      if (isConcluida(item)) release.completed += 1;
-    }
-    const releasesDTO = [...releasesPorId.values()];
-    const totalFeaturesInReleases = releasesDTO.reduce((sum, release) => sum + release.features, 0);
-    const completedFeaturesInReleases = releasesDTO.reduce((sum, release) => sum + release.completed, 0);
-
-    const cargaPorEquipa = new Map();
-    let tarefasPlaneadas = 0;
-    let tarefasSemDatas = 0;
-    for (const item of funcionalidades) {
-      if (isConcluida(item)) continue;
-      const inicioItem = item.dataInicio || item.dataFim;
-      const fimItem = item.dataFim || item.dataInicio;
-      const semDatas = !inicioItem && !fimItem;
-      if (semDatas && !item.equipaId) continue;
-      if (semDatas) {
-        tarefasSemDatas += 1;
-      } else if (fimItem < inicio || inicioItem > fim) {
-        continue;
-      }
-      tarefasPlaneadas += 1;
-      const equipaId = item.equipaId ? String(item.equipaId._id) : '';
-      const nomeEquipa = item.equipaId?.nome || 'Sem equipa atribuída';
-      const chave = equipaId || 'sem-equipa';
-      const carga = cargaPorEquipa.get(chave) || { teamId: equipaId || null, name: nomeEquipa, items: 0 };
-      carga.items += 1;
-      cargaPorEquipa.set(chave, carga);
-    }
-
-    res.json({
-      period: periodo,
-      from: inicio.toISOString(),
-      to: fim.toISOString(),
-      requests: { submitted: pedidosSubmetidos, approved: pedidosAprovados, rejected: pedidosRejeitados },
-      leadTime: { averageDays: mediaDias(diasLead), completedItems: diasLead.length },
-      cycleTime: { averageDays: mediaDias(diasCycle), completedItems: diasCycle.length },
-      workload: {
-        plannedItems: tarefasPlaneadas,
-        unscheduledAssignedItems: tarefasSemDatas,
-        teams: [...cargaPorEquipa.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt')),
-      },
-      roadmap: {
-        progressPercent: totalFeaturesInReleases
-          ? Math.round((completedFeaturesInReleases / totalFeaturesInReleases) * 100)
-          : null,
-        completedFeatures: completedFeaturesInReleases,
-        totalFeatures: totalFeaturesInReleases,
-        releases: releasesDTO,
-      },
+test.describe('C1 - Registo, Autenticação e Conta (NexusEng)', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.removeItem('nexuseng_token');
     });
-  } catch (err) {
-    next(err);
-  }
+  });
+
+  test('Alternar entre Login e Registo e voltar ao Login', async ({ page }) => {
+    await page.goto(`${BASE_URL}/`);
+
+    await expect(page.locator('#view-login')).toBeVisible();
+    await page.getByRole('button', { name: /criar nova conta/i }).click();
+
+    await expect(page.locator('#view-register')).toBeVisible();
+    await expect(page.locator('#reg-email')).toBeVisible();
+    await expect(page.locator('#reg-pass')).toBeVisible();
+    await expect(page.locator('#reg-pass-confirm')).toBeVisible();
+
+    await page.getByRole('button', { name: /já tenho uma conta/i }).click();
+    await expect(page.locator('#view-login')).toBeVisible();
+  });
+
+  test('TI-02 e TI-05: Login com credenciais válidas abre aplicação e exibe dados da conta', async ({ page }) => {
+    const pedidosWorkspace = [];
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if (url.pathname === '/api/pedidos') pedidosWorkspace.push(url.searchParams.get('workspaceId'));
+    });
+    await page.route('**/api/auth/login', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          token: 'fake-jwt-token-valido',
+          user: mockUser
+        })
+      });
+    });
+    await page.route('**/api/workspaces', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([{ id: WORKSPACE_ID, nome: 'Workspace de teste' }])
+    }));
+    await page.route('**/api/workspaces/membros', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([])
+    }));
+    await mockPedidosVazio(page);
+
+    await page.goto(`${BASE_URL}/`);
+    await page.fill('#login-email', mockUser.email);
+    await page.fill('#login-password', 'SenhaValida123!');
+    await page.click('#view-login button[type="submit"]');
+
+    await expect.poll(() => pedidosWorkspace.length).toBeGreaterThan(0);
+    expect(pedidosWorkspace[0]).toBe(WORKSPACE_ID);
+    await expect(page.locator('#auth-flow')).toBeHidden();
+    await expect(page.locator('#app-flow')).toBeVisible();
+    await expect(page.locator('#user-display-email')).toHaveText(mockUser.email);
+    await expect(page.locator('#user-display-role')).toHaveText(mockUser.role);
+    await expect(page.locator('#header-role-badge')).toHaveText(mockUser.role);
+
+    // Navegar para Configuração da Conta e validar e-mail exibido
+    await page.click('#nav-settings');
+    await expect(page.locator('#page-settings')).toBeVisible();
+    await expect(page.locator('#settings-email')).toHaveValue(mockUser.email);
+  });
+
+  test('Atualizar dados da conta diretamente nos campos da página', async ({ page }) => {
+    await page.route('**/api/auth/login', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ token: 'fake-jwt-token-valido', user: mockUser })
+      });
+    });
+    await mockPedidosVazio(page);
+
+    let dadosAtualizados;
+    await page.route('**/api/auth/me', async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      dadosAtualizados = route.request().postDataJSON();
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          user: {
+            ...mockUser,
+            nome: dadosAtualizados.nome,
+            email: dadosAtualizados.email
+          }
+        })
+      });
+    });
+
+    await page.goto(`${BASE_URL}/`);
+    await page.fill('#login-email', mockUser.email);
+    await page.fill('#login-password', 'SenhaValida123!');
+    await page.click('#view-login button[type="submit"]');
+    await page.click('#nav-settings');
+
+    await expect(page.locator('#settings-name')).toHaveValue(mockUser.nome);
+    await expect(page.locator('#settings-phone')).toHaveCount(0);
+    await page.fill('#settings-name', 'Nome Atualizado');
+    await page.fill('#settings-email', 'novo.email@nexuseng.pt');
+    await page.fill('#settings-current-password', 'SenhaAntiga');
+    await page.fill('#settings-new-password', 'SenhaNova123');
+    await page.fill('#settings-confirm-password', 'SenhaNova123');
+    await page.getByRole('button', { name: /guardar alterações/i }).click();
+
+    await expect(page.locator('#settings-email')).toHaveValue('novo.email@nexuseng.pt');
+    await expect(page.locator('#user-display-email')).toHaveText('novo.email@nexuseng.pt');
+    await expect(page.locator('#toast-container')).toContainText(/dados da conta atualizados/i);
+    expect(dadosAtualizados).toMatchObject({
+      nome: 'Nome Atualizado',
+      email: 'novo.email@nexuseng.pt',
+      passwordAtual: 'SenhaAntiga',
+      novaPassword: 'SenhaNova123'
+    });
+    expect(dadosAtualizados).not.toHaveProperty('telemovel');
+    expect(dadosAtualizados).not.toHaveProperty('dataNascimento');
+    await expect(page.locator('#generic-modal')).toBeHidden();
+  });
+
+  test('TI-03: Login com credenciais inválidas exibe erro e mantém ecrã de login', async ({ page }) => {
+    await page.route('**/api/auth/login', async (route) => {
+      await route.fulfill({
+        status: 401,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Credenciais inválidas.' })
+      });
+    });
+
+    await page.goto(`${BASE_URL}/`);
+    await page.fill('#login-email', 'utilizador@nexuseng.pt');
+    await page.fill('#login-password', 'SenhaErrada');
+    await page.click('#view-login button[type="submit"]');
+
+    await expect(page.locator('#toast-container')).toContainText(/credenciais inválidas/i);
+    await expect(page.locator('#auth-flow')).toBeVisible();
+    await expect(page.locator('#app-flow')).toBeHidden();
+  });
+
+  test('Falha de rede no login exibe mensagem de erro sem quebrar a interface', async ({ page }) => {
+    await page.route('**/api/auth/login', async (route) => {
+      await route.abort();
+    });
+
+    await page.goto(`${BASE_URL}/`);
+    await page.fill('#login-email', 'utilizador@nexuseng.pt');
+    await page.fill('#login-password', 'SenhaValida123!');
+    await page.click('#view-login button[type="submit"]');
+
+    await expect(page.locator('#toast-container')).toContainText(/não foi possível contactar o servidor/i);
+    await expect(page.locator('#auth-flow')).toBeVisible();
+  });
+
+  test('TI-01: Registo com dados válidos autentica e entra na aplicação', async ({ page }) => {
+    const novoEmail = 'novo.membro@nexuseng.pt';
+
+    await page.route('**/api/auth/register', async (route) => {
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          token: 'fake-jwt-token-novo',
+          user: { email: novoEmail, role: 'Membro' }
+        })
+      });
+    });
+    await mockPedidosVazio(page);
+
+    await page.goto(`${BASE_URL}/`);
+    await page.getByRole('button', { name: /criar nova conta/i }).click();
+
+    await page.fill('#reg-email', novoEmail);
+    await page.fill('#reg-pass', 'SenhaForte123!');
+    await page.fill('#reg-pass-confirm', 'SenhaForte123!');
+    await page.click('#view-register button[type="submit"]');
+
+    await expect(page.locator('#app-flow')).toBeVisible();
+    await expect(page.locator('#user-display-email')).toHaveText(novoEmail);
+  });
+
+  test('Registo com palavras-passe diferentes bloqueia envio e mostra aviso', async ({ page }) => {
+    await page.goto(`${BASE_URL}/`);
+    await page.getByRole('button', { name: /criar nova conta/i }).click();
+
+    await page.fill('#reg-email', 'novo.membro@nexuseng.pt');
+    await page.fill('#reg-pass', 'SenhaForte123!');
+    await page.fill('#reg-pass-confirm', 'SenhaDiferente123!');
+    await page.click('#view-register button[type="submit"]');
+
+    await expect(page.locator('#toast-container')).toContainText(/palavras-passe não coincidem/i);
+    await expect(page.locator('#view-register')).toBeVisible();
+  });
+
+  test('TI-04: Bloqueio ao submeter login com campos vazios', async ({ page }) => {
+    await page.goto(`${BASE_URL}/`);
+    await page.click('#view-login button[type="submit"]');
+
+    await expect(page.locator('#view-login')).toBeVisible();
+    const emailInvalid = await page.$eval('#login-email', (el) => !el.validity.valid);
+    expect(emailInvalid).toBeTruthy();
+  });
+
+  test('TI-06: Sem sessão ativa, área autenticada fica oculta e autenticação permanece visível', async ({ page }) => {
+    await page.goto(`${BASE_URL}/`);
+
+    await expect(page.locator('#auth-flow')).toBeVisible();
+    await expect(page.locator('#app-flow')).toBeHidden();
+  });
+
+  test('Sessão persistida via /api/auth/me e Terminar Sessão limpa token e volta ao login', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('nexuseng_token', 'token-persistido-valido');
+    });
+
+    await page.route('**/api/auth/me', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ user: mockUser })
+      });
+    });
+    await mockPedidosVazio(page);
+
+    await page.goto(`${BASE_URL}/`);
+    await expect(page.locator('#app-flow')).toBeVisible();
+    await expect(page.locator('#user-display-email')).toHaveText(mockUser.email);
+
+    // Abrir Configuração da Conta -> Terminar Sessão -> Confirmar modal
+    await page.click('#nav-settings');
+    await page.getByRole('button', { name: /terminar sessão/i }).click();
+    await expect(page.locator('#generic-modal')).toBeVisible();
+    await page.click('#modal-confirm-btn');
+
+    await expect(page.locator('#app-flow')).toBeHidden();
+    await expect(page.locator('#auth-flow')).toBeVisible();
+    const tokenAposLogout = await page.evaluate(() => localStorage.getItem('nexuseng_token'));
+    expect(tokenAposLogout).toBeNull();
+  });
 });
-
-module.exports = router;
