@@ -381,10 +381,9 @@
                 <!-- ================= 4. PÁGINA: LISTA DE PEDIDOS ================= -->
                 <section id="page-requests-list" class="view-panel hidden space-y-6">
 
-                    <!-- Pesquisa e filtros (C4-US-03) -->
+                    <!-- Filtros da lista (C4-US-03). A pesquisa por texto e o «Só os meus» estão na página Pedidos e Votação -->
                     <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-2">
                         <i class="fa fa-filter text-xs text-slate-400"></i>
-                        <input id="filter-q" type="search" oninput="onSearchInput(this.value)" placeholder="Pesquisar por título ou descrição..." class="flex-1 min-w-[180px] text-xs p-1.5 border border-slate-200 rounded-md outline-none focus:border-orange-500 bg-white">
                         <select id="filter-status" onchange="setFilter('status', this.value)" class="text-xs p-1.5 border border-slate-200 rounded-md outline-none bg-white">
                             <option value="">Todos os estados</option>
                             <option value="PENDING">Pendente</option>
@@ -394,9 +393,7 @@
                         <select id="filter-tag" onchange="setFilter('tag', this.value)" class="text-xs p-1.5 border border-slate-200 rounded-md outline-none bg-white">
                             <option value="">Todas as etiquetas</option>
                         </select>
-                        <label class="flex items-center gap-1 text-xs text-slate-600">
-                            <input type="checkbox" id="filter-mine" onchange="setFilter('mine', this.checked)"> Só os meus
-                        </label>
+                        <span id="list-filter-note" class="hidden text-[10px] text-slate-500"><i class="fa-solid fa-circle-info"></i> Pesquisa ou «Só os meus» ativos (definidos em Pedidos e Votação).</span>
                         <button onclick="clearFilters()" class="btn btn-outline py-1 px-2.5 text-[10px]">Limpar</button>
                     </div>
 
@@ -493,7 +490,8 @@
                         <button onclick="navigateTo('submit-request', event)" class="btn">
                             <i class="fa-solid fa-plus"></i> NOVO PEDIDO
                         </button>
-                        <div class="flex gap-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <input id="voting-filter-q" type="search" oninput="onSearchInput(this.value)" placeholder="Pesquisar por título ou descrição..." class="min-w-[200px] px-2.5 py-1.5 text-xs rounded-md border border-slate-200 bg-white outline-none focus:border-orange-500">
                             <select id="voting-filter-tag" onchange="setFilter('tag', this.value)" class="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 bg-white">
                                 <option value="">Todas as Etiquetas</option>
                             </select>
@@ -503,6 +501,10 @@
                                 <option value="APPROVED">Aprovado</option>
                                 <option value="REJECTED">Rejeitado</option>
                             </select>
+                            <label class="flex items-center gap-1 text-xs text-slate-600">
+                                <input type="checkbox" id="voting-filter-mine" onchange="setFilter('mine', this.checked)"> Só os meus
+                            </label>
+                            <button onclick="clearFilters()" class="btn btn-outline py-1 px-2.5 text-[10px]">Limpar</button>
                         </div>
                     </div>
 
