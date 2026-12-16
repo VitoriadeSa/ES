@@ -1832,21 +1832,13 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
         function syncFilterControls() {
             const f = state.filters;
             const set = (id, valor) => { const el = document.getElementById(id); if (el) el.value = valor; };
-            set('voting-filter-q', f.q);
+            set('filter-q', f.q);
             set('filter-status', f.status);
             set('filter-tag', f.tag);
             set('voting-filter-status', f.status);
             set('voting-filter-tag', f.tag);
-            const mine = document.getElementById('voting-filter-mine');
+            const mine = document.getElementById('filter-mine');
             if (mine) mine.checked = f.mine;
-            updateListFilterNote();
-        }
-
-        // A pesquisa e o «Só os meus» vivem em Pedidos e Votação; na Lista de Pedidos avisa-se
-        // que estão ativos, para não parecer que a lista está incompleta sem motivo
-        function updateListFilterNote() {
-            const note = document.getElementById('list-filter-note');
-            if (note) note.classList.toggle('hidden', !(state.filters.q.trim() || state.filters.mine));
         }
 
         function setFilter(chave, valor) {
@@ -2549,7 +2541,6 @@ const API_URL = window.NEXUSENG_API_URL || 'http://localhost:3000/api';
                 REJECTED: document.getElementById('table-rejected-body')
             };
             if (!bodies.PENDING) return;
-            updateListFilterNote();
             renderAiBanner();
             Object.values(bodies).forEach(body => { body.innerHTML = ''; });
 
