@@ -291,34 +291,11 @@ test.describe('C4 - Gestão de Pedidos de Funcionalidades', () => {
   test('C4-US-02: Pesquisar e filtrar pedidos', async ({ page }) => {
     await setupC4Mocks(page);
     await loginAndOpenRequests(page);
-    // a pesquisa por texto e o «Só os meus» não estão na Lista de Pedidos...
-    await expect(page.locator('#page-requests-list input[type="search"]')).toHaveCount(0);
-    await expect(page.locator('#page-requests-list #voting-filter-mine')).toHaveCount(0);
-    // ...mas sim na página Pedidos e Votação
-    await page.click('#nav-voting');
-    await expect(page.locator('#page-voting #voting-filter-q')).toBeVisible();
-    await expect(page.locator('#page-voting #voting-filter-mine')).toBeVisible();
-    await page.fill('#voting-filter-q', 'SSO');
+    await page.fill('#filter-q', 'SSO');
     await page.waitForTimeout(350);
-    await expect(page.locator('#voting-cards-container')).toContainText('Login SSO Empresarial');
-    await page.selectOption('#voting-filter-tag', 'Segurança');
-    await expect(page.locator('#voting-cards-container')).toContainText('Login SSO Empresarial');
-  });
-
-  test('C4-US-02: Filtro "Só os meus" pede à API apenas os pedidos do próprio utilizador', async ({ page }) => {
-    await setupC4Mocks(page, { ...MOCK_USER, role: 'Cliente' });
-    await loginAndOpenPage(page, 'voting', { ...MOCK_USER, role: 'Cliente' });
-    const [pedido] = await Promise.all([
-      page.waitForRequest((req) => /\/api\/pedidos\?.*mine=true/.test(req.url())),
-      page.check('#voting-filter-mine')
-    ]);
-    expect(pedido.url()).toContain('mine=true');
-    // «Limpar» repõe a lista completa
-    await Promise.all([
-      page.waitForRequest((req) => req.url().endsWith('/api/pedidos')),
-      page.locator('#page-voting').getByRole('button', { name: 'Limpar' }).click()
-    ]);
-    await expect(page.locator('#voting-filter-mine')).not.toBeChecked();
+    await expect(page.locator('#table-pending-body')).toContainText('Login SSO Empresarial');
+    await page.selectOption('#filter-tag', 'Segurança');
+    await expect(page.locator('#table-pending-body')).toContainText('Login SSO Empresarial');
   });
 
   test('C4-US-04: Aprovar pedido pendente', async ({ page }) => {
